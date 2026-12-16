@@ -357,6 +357,10 @@ def test_nfd_korean_file_on_disk_is_present(tmp_path):
     nfd = unicodedata.normalize("NFD", "한글.md")
     (tmp_path / nfd).write_text("본문")
     nfc = unicodedata.normalize("NFC", "한글.md")
+    if not (tmp_path / nfc).exists():
+        # Linux filesystems keep NFC and NFD as different names, and git
+        # there reports the bytes on disk — the mismatch cannot happen.
+        pytest.skip("filesystem does not normalise Unicode names")
     diff = parse_git_diff_name_status(f"M\t{nfc}\n")
     present, gone = cli._settle_against_disk(diff, tmp_path)
     assert present == [nfc] and gone == []
