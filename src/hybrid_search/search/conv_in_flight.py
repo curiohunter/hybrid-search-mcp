@@ -4,7 +4,8 @@ Sibling to ``in_flight.py``. The per-turn Stop-hook conversation indexer is
 detached and asynchronous, so the freshest turns of a live session can lag the
 store by a few seconds — and the turn in progress is never indexed until it
 ends. On recall-shaped queries this overlay reads the most recent transcripts
-for the cwd project, keeps only turns whose conv chunk id is absent from the
+for the cwd project (Claude Code only — the Codex integration was removed,
+so no live Codex session exists), keeps only turns whose conv chunk id is absent from the
 store, scores them locally, and hands them to the conversation lane. Nothing is
 written to any persistent index.
 """
@@ -25,7 +26,6 @@ from hybrid_search.index.transcript_source import (
     Source,
     discover_recent_transcripts,
     parse_claude_transcript,
-    parse_codex_session,
 )
 from hybrid_search.search.in_flight import _query_tokens, _tokens
 from hybrid_search.storage.db import StoreDB
@@ -58,7 +58,6 @@ def collect_conv_in_flight(
     max_files: int = MAX_FILES,
     max_turns: int = MAX_TURNS_PER_SESSION,
     claude_root: Path | None = None,
-    codex_root: Path | None = None,
 ) -> list[ConvInFlightTurn]:
     """Recent transcript turns whose chunk id is absent from the store.
 
@@ -71,15 +70,10 @@ def collect_conv_in_flight(
         project_path,
         max_files=max_files,
         claude_root=claude_root,
-        codex_root=codex_root,
     )
     for source, path in transcripts:
         try:
-            chunks = (
-                parse_codex_session(path)
-                if source == "codex"
-                else parse_claude_transcript(path)
-            )
+            chunks = parse_claude_transcript(path)
         except Exception:
             continue
         if not chunks:

@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
-from hybrid_search import codex_hooks
 from hybrid_search.memory import hook_runtime
 
 
@@ -51,15 +48,3 @@ def test_spawn_never_raises(monkeypatch) -> None:
     monkeypatch.delenv("HYBRID_SEARCH_CONV_INDEX", raising=False)
     hook_runtime.spawn_conversation_index("/t.jsonl", "/proj", "claude")  # no raise
 
-
-def test_find_codex_session_file(tmp_path, monkeypatch) -> None:
-    sessions = tmp_path / ".codex" / "sessions" / "2026" / "05" / "04"
-    sessions.mkdir(parents=True)
-    sid = "019df2ab-cf3d-7050-83b8-e50d2c47054a"
-    target = sessions / f"rollout-2026-05-04T20-07-19-{sid}.jsonl"
-    target.write_text("{}", encoding="utf-8")
-    monkeypatch.setenv("HOME", str(tmp_path))
-
-    assert codex_hooks._find_codex_session_file(sid) == target
-    assert codex_hooks._find_codex_session_file("nonexistent") is None
-    assert codex_hooks._find_codex_session_file(None) is None

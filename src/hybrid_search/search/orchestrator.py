@@ -3432,12 +3432,11 @@ class SearchOrchestrator:
             from hybrid_search.search import conv_in_flight
 
             # Power users can relocate transcript roots; tests point them at
-            # fixtures. Default to the conv indexer's real ~/.claude / ~/.codex.
+            # fixtures. Default to the conv indexer's real ~/.claude root.
             claude_root = os.environ.get("HYBRID_SEARCH_CLAUDE_ROOT")
-            codex_root = os.environ.get("HYBRID_SEARCH_CODEX_ROOT")
-            # Stay hermetic under pytest unless a test opts in via those roots —
-            # otherwise the suite would scan the real home transcript trees.
-            if "PYTEST_CURRENT_TEST" in os.environ and not (claude_root or codex_root):
+            # Stay hermetic under pytest unless a test opts in via that root —
+            # otherwise the suite would scan the real home transcript tree.
+            if "PYTEST_CURRENT_TEST" in os.environ and not claude_root:
                 return []
             idx_paths = IndexPaths(
                 get_project_dir(self._config.projects_dir, pinfo.id)
@@ -3449,7 +3448,6 @@ class SearchOrchestrator:
                 turns = conv_in_flight.collect_conv_in_flight(
                     Path(pinfo.path), pinfo.id, db,
                     claude_root=Path(claude_root) if claude_root else None,
-                    codex_root=Path(codex_root) if codex_root else None,
                 )
             finally:
                 db.close()

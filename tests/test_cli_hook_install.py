@@ -424,7 +424,8 @@ class TestSetupRoutingFlags:
         out = capsys.readouterr().out
         assert "--- " in out
         assert "CLAUDE.md (current)" in out
-        assert "AGENTS.md (proposed)" in out
+        # AGENTS.md was only written for Codex, which is no longer supported.
+        assert "AGENTS.md" not in out
         assert "hook/config installation skipped" in out
         assert claude_md.read_text(encoding="utf-8") == original
         assert not (project / "AGENTS.md").exists()

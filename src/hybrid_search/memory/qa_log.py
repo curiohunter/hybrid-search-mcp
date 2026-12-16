@@ -94,7 +94,7 @@ class QARecord:
     tools_used: tuple[str, ...] = ()        # names of tools Claude invoked this turn
     answer_chars: int | None = None         # length of Claude's final text response
     answer_excerpt: str | None = None       # bounded, sanitized final-answer excerpt
-    client: str | None = None               # "claude" | "codex" | None for legacy records
+    client: str | None = None               # "claude" | None for legacy; "codex" on records from the removed Codex hooks
     # v3 (P1-1) — typed memory schema; see memory/memory_types.py.
     memory_type: str | None = None          # observation|decision|hypothesis|task_state|procedure|review_finding
     verification: str | None = None         # verified|accepted|inferred|needs_revalidation|superseded

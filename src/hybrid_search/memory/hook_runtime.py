@@ -1,4 +1,4 @@
-"""Shared hook runtime for Claude Code and Codex memory hooks."""
+"""Shared hook runtime for the Claude Code memory hooks."""
 
 from __future__ import annotations
 

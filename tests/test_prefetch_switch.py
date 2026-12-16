@@ -7,12 +7,11 @@ embedding call and context. Default off; ``[hooks] prefetch = true`` or
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
 
-from hybrid_search import codex_hooks, hooks
+from hybrid_search import hooks
 from hybrid_search.config import Config, load_config
 from hybrid_search.memory import hook_runtime
 
@@ -83,22 +82,3 @@ class TestHooksStaySilentWhenOff:
 
         assert hooks._handle_user_prompt_submit(event) is None
         assert searched == []
-
-    def test_codex_hook_never_searches_but_keeps_the_pending_prompt(
-        self, tmp_path, monkeypatch
-    ):
-        (tmp_path / ".hybrid-search").mkdir()
-        (tmp_path / ".git").mkdir()
-        monkeypatch.setattr(hook_runtime, "prefetch_enabled", lambda: False)
-        built = []
-        monkeypatch.setattr(hook_runtime, "build_user_prompt_context",
-                            lambda *a, **k: built.append(a) or "ctx")
-        out = codex_hooks._handle_user_prompt_submit({
-            "prompt": EXPLORATORY, "cwd": str(tmp_path), "turn_id": "t1",
-        })
-
-        assert "hookSpecificOutput" not in out
-        assert built == []
-        # the Stop hook still needs the prompt to write its qa log
-        pending = tmp_path / ".hybrid-search" / "runtime" / "codex-last-prompt.json"
-        assert json.loads(pending.read_text())["prompt"] == EXPLORATORY
