@@ -319,8 +319,8 @@ class Embedder:
         for i, batch in enumerate(batches):
             raw = self._openai_embed_request(batch)
             all_embeddings.append(np.array(raw, dtype=np.float32))
-            if i < len(batches) - 1:
-                _time.sleep(0.2)
+            if i < len(batches) - 1 and self._spec.inter_batch_sleep:
+                _time.sleep(self._spec.inter_batch_sleep)
 
         if self._truncated:
             # Not a crash and not recoverable after the fact — but a silent

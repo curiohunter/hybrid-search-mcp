@@ -318,10 +318,23 @@ class TestBatchTokenCeiling:
     def test_ollama_caps_below_the_global_limit(self):
         cap = providers.resolve("ollama").max_batch_tokens
         assert 0 < cap < MAX_BATCH_TOKENS
-        # A single input may itself reach the model's per-input ceiling, so
-        # the cap must never sit under it — that would make one chunk
-        # unembeddable rather than merely slow.
-        assert cap >= providers.resolve("ollama").max_input_tokens
+
+    def test_an_input_over_the_cap_goes_out_alone(self):
+        """The cap sits under the per-input ceiling; nothing is refused."""
+        cap = providers.resolve("ollama").max_batch_tokens
+        big = "token " * (cap * 2)
+        small = "token " * 50
+        batches = Embedder(EmbeddingConfig(backend="ollama"))._split_into_token_batches(
+            [small, big, small]
+        )
+        assert [big] in batches
+        assert [t for b in batches for t in b] == [small, big, small]
+
+    def test_ollama_does_not_pause_between_requests(self):
+        # the pause is for hosted rate limits; a FIFO local server serves a
+        # waiting query next regardless, and small requests would multiply it
+        assert providers.resolve("ollama").inter_batch_sleep == 0
+        assert providers.resolve("openai").inter_batch_sleep > 0
 
     def test_ollama_splits_where_openai_does_not(self):
         text = "token " * 1_000  # ≈1,000 tokens each

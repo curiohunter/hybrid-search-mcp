@@ -23,6 +23,11 @@ memory hit), so "is this helping?" can finally be measured.
   Measurement note: the selfeval pre-fetch lane, and the replay questions it
   harvested, stop accumulating from this release — compare the tool lane
   across this date with that in mind.
+- **Ollama bulk requests are smaller (1,024 tokens, no pause between
+  them).** A query embedded while a reindex runs waits out the request in
+  flight; measured A/B on an idle Mac mini: max wait 2.56 s → 0.51 s, bulk
+  throughput unchanged (1,405–1,537 → 1,568–1,713 tok/s). The 0.2 s pause
+  between requests stays for hosted APIs only.
 - **Git hooks v3: reindex is queued, not launched per event.** Commits,
   merges and branch switches append to `.hybrid-search/.reindex.pending`;
   one background worker waits 30 s (`HYBRID_SEARCH_REINDEX_DEBOUNCE`),

@@ -48,6 +48,12 @@ class ProviderSpec:
     # the global cap" — right for a hosted API, which serves many requests
     # at once.
     max_batch_tokens: int = 0
+    # Pause between consecutive embed requests of one bulk run. It exists
+    # for hosted APIs' rate limits (Phase 11). A FIFO local server needs
+    # none: a query that arrives mid-run is served right after the
+    # in-flight request either way, and with small requests the pauses
+    # would add up to a large share of the run.
+    inter_batch_sleep: float = 0.2
 
 
 # Measured against the shared Mac-mini Ollama (2026-09-23,
@@ -61,23 +67,26 @@ class ProviderSpec:
 #    8,000      2.7–14.9s          398–2,014 tok/s      2.5–6.4s
 #   32,000     15.5s             2,292 tok/s           15.3s
 #
-# Absolute numbers swing five-fold with whatever else is hitting that
-# server (other sessions, its own work), so only what both runs agree on
-# is load-bearing here:
-#   1. The wait tracks the in-flight request's duration. That is the
-#      mechanism — not bandwidth, a queue.
-#   2. Request duration grows with the tokens in the request.
-#   3. Bigger batches embed faster per token, with the gain flattening
-#      above ~8k.
-# So the ceiling trades bulk throughput for interactive latency, and the
-# number is set by the pre-fetch deadline (2.5s, past which the session's
-# injected context degrades to BM25-only): 4,096 is ~10 typical chunks per
-# request, about 2s at the idle rate, and it equals max_input_tokens so a
-# maximal single chunk still forms a legal batch.
+# Those absolute numbers were taken while the server also served other
+# indexers. Re-measured 2026-12-16 on an idle server (M4 base): ~1,900
+# tok/s whatever the request size (1 x 350 tok 0.21s, 10 x 350 1.84s,
+# 40 x 350 7.0s — linear, i.e. inputs run one after another), so the
+# "bigger is faster" of the first table was queueing, not the model.
+# What holds in both: a query waits out the request in flight.
 #
-# It is necessary, not sufficient — under concurrent load even 4k requests
-# took ~10s here. Nothing client-side fixes that; the fail-open does.
-OLLAMA_MAX_BATCH_TOKENS = 4_096
+# A/B through the real Embedder (150 chunks of ~350 tok, a query every
+# 1.5s, two alternating rounds, pre-registered: max wait < 1s and
+# throughput loss < 20%):
+#
+#   ceiling + pause     처리량              검색 대기 중위 / 최대
+#   4,096 + 0.2s        1,405 / 1,537 tok/s  0.76 / 0.98s · 2.56 / 1.29s
+#   1,024 + 0s          1,713 / 1,568 tok/s  0.16 / 0.23s · 0.39 / 0.51s
+#
+# 1,024 is ~3 typical chunks, ~0.5s idle. The old ceiling already let a
+# query miss the 2.5s pre-fetch deadline (2.56s) on an otherwise idle
+# server. An input larger than the ceiling is not refused: the split puts
+# it alone in its own request (and max_input_tokens still truncates it).
+OLLAMA_MAX_BATCH_TOKENS = 1_024
 
 PROVIDERS: dict[str, ProviderSpec] = {
     "openai": ProviderSpec(
@@ -137,6 +146,7 @@ PROVIDERS: dict[str, ProviderSpec] = {
         tokenizer_skew=1.25,
         requires_key=False,
         max_batch_tokens=OLLAMA_MAX_BATCH_TOKENS,
+        inter_batch_sleep=0.0,
     ),
 }
 
