@@ -56,9 +56,13 @@ GATES = (
     ("set_a.answer_found", "Set A found", True),
     ("set_b.answer_found", "Set B found", True),
     ("set_b.answer_in_top3", "Set B top3", True),
-    ("code.primary_top5", "코드축 top5", True),
-    ("code.recall_at_10", "코드축 recall@10", True),
-    ("code.memory_at_3", "코드축 memory@3", True),
+    # The code axis (run_valuein_bench.py, "does an April gold file still
+    # rank top-5") was folded on 2026-12-16. Its 25 answers were frozen
+    # against the April corpus; by December newer, relevant documents
+    # outranked them (same snapshot, re-run twice: identical 0.60), so the
+    # number measured the corpus aging, not search. Finding code files is
+    # also not where this tool earns its keep — agents grep. The runner
+    # stays for manual use; the cycle no longer runs or gates on it.
     ("damage_total", "밀어냄 damage(합계)", False),
 )
 
@@ -180,18 +184,6 @@ def measure(config: Path, out: Path, since: str | None, quick: bool,
                 "mrr": round(s["mrr"], 4),
                 "spread": round(max(tops) - min(tops), 4) if len(tops) > 1 else 0.0,
             }
-
-    print("· 코드축")
-    dst = out / "code.json"
-    _run([py, "benchmarks/run_valuein_bench.py", "--config", str(config),
-          "--gold", "benchmarks/valuein_gold.json", "--out", str(dst), "--limit", "10"])
-    if dst.is_file():
-        hy = json.loads(dst.read_text(encoding="utf-8"))["summary"]["overall"]["hybrid"]
-        rec["code"] = {
-            "primary_top5": round(hy["primary_top5"], 4),
-            "recall_at_10": round(hy["recall_at_10_mean"], 4),
-            "memory_at_3": round(hy["memory_hit_rate_at_3"], 4),
-        }
 
     print("· 실사용 — selfeval 판독 + 수집 문항 재생")
     usage = measure_usage(config, out, usage_since)
