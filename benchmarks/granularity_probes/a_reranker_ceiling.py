@@ -31,7 +31,7 @@ orch = O.SearchOrchestrator(config=cfg, registry=reg, embedder=emb)
 VP = "/Users/ian/project/claude_project/valuein_homepage"
 pinfo = reg.get_by_path(VP)
 conn = sqlite3.connect(f"file:{pathlib.Path(cfg.projects_dir)/pinfo.id/'store.db'}?mode=ro", uri=True)
-gold = json.loads((pathlib.Path.home() / ".hybrid-search/benchmarks/valuein_conv_gold_rawonly.json").read_text(encoding="utf-8"))
+gold = json.loads((pathlib.Path.home() / ".hybrid-search/benchmarks/retired-2026-12-16/valuein_conv_gold_rawonly.json").read_text(encoding="utf-8"))
 
 
 def cos(a, b):

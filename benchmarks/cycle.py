@@ -169,6 +169,8 @@ def measure(config: Path, out: Path, since: str | None, quick: bool,
     for key, goldfile in (("memory", "memory-gold-2026-12/gold_v1.json"),):
         path = gold / goldfile
         if not path.is_file():
+            # Say so: a silently missing axis reads like "no regression".
+            print(f"· {key}: 정답지 없음({path}), 건너뜀")
             continue
         print(f"· {key}")
         dst = out / f"{key}.json"

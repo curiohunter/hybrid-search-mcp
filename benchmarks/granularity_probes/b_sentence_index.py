@@ -84,7 +84,7 @@ else:
     print(f"embedded in {(time.time()-t0)/60:.1f} min", flush=True)
 
 texts, parents = meta["texts"], meta["parents"]
-gold = json.loads((pathlib.Path.home() / ".hybrid-search/benchmarks/valuein_conv_gold_rawonly.json").read_text(encoding="utf-8"))
+gold = json.loads((pathlib.Path.home() / ".hybrid-search/benchmarks/retired-2026-12-16/valuein_conv_gold_rawonly.json").read_text(encoding="utf-8"))
 CATEGORY = {"R1": "other", "R2": "numeric", "R3": "numeric", "R4": "negation",
             "R5": "other", "R6": "numeric", "R7": "numeric", "R8": "negation",
             "R9": "negation", "R10": "negation"}
