@@ -14,6 +14,12 @@ memory hit), so "is this helping?" can finally be measured.
 
 ### Upgrade impact — read before upgrading
 
+- **Q&A memory is no longer pruned by age or count by default.** The old
+  ceilings (90 days / 2,000 files) assumed ~20 records a day; a busy project
+  writes over 1,000 a month, so the count ceiling kept only the last six or
+  seven weeks and deleted every older decision record outright. Both now
+  default to 0 (= off). `max_files = 0` now means "no ceiling" — it used to
+  mean "keep none". Set either in `[memory]` to cap again.
 - **Codex integration removed.** The Codex hooks and plugin manifest,
   `setup --codex`, `install-codex-hook`, `codex-hook` and `doctor --codex`
   are gone, and `doctor`/`status`/`memory refresh` no longer check Codex

@@ -204,8 +204,11 @@ field is reserved for it).
   file at the project root (gitignore syntax) and re-run
   `hybrid-search-mcp index . --force`. Excluded files are never chunked,
   never embedded, never sent anywhere.
-- Retention: 90-day / 2,000-file auto-prune with a dry-run first pass;
-  archived entries live 30 more days and are restorable (`qa-restore`).
+- Retention: Q&A records are kept indefinitely by default — old decision
+  records are what this memory is for. Set `[memory] retention_days` and/or
+  `max_files` to cap them (age/count prune, dry-run on the first pass).
+  Records moved aside by the integrity pass (near-duplicates, stale) live
+  30 more days in the archive and are restorable (`qa-restore`).
 
 **Full opt-out:**
 

@@ -388,3 +388,24 @@ class TestAutoPrune:
         result = reader.auto_prune(project_root, retention_days=90, max_files=1, dry_run=True)
         assert len(result.deleted) == 3
         assert len(list(project_root.rglob("*.md"))) == 3
+
+
+def test_zero_max_files_means_no_ceiling(tmp_path):
+    """0 used to mean "keep none" and deleted every record."""
+    from hybrid_search.memory import reader
+    qa = tmp_path / ".hybrid-search" / "qa" / "2026" / "09"
+    qa.mkdir(parents=True)
+    for i in range(3):
+        (qa / f"0{i+1}-000000-aaaa{i}.md").write_text("---\nquery: q\n---\n# Q: q\n")
+    result = reader.auto_prune(tmp_path, retention_days=0, max_files=0)
+    assert result.deleted == []
+    assert len(list(qa.glob("*.md"))) == 3
+    # the fixture is real qa records: a ceiling of 1 does remove two
+    capped = reader.auto_prune(tmp_path, retention_days=0, max_files=1, dry_run=True)
+    assert len(capped.deleted) == 2
+
+
+def test_default_memory_config_keeps_everything():
+    from hybrid_search.config import MemoryConfig
+    mem = MemoryConfig()
+    assert mem.retention_days == 0 and mem.max_files == 0
