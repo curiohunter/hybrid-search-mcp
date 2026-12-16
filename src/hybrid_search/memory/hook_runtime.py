@@ -275,10 +275,10 @@ def _cycle_line(project_root: Path) -> str:
         bits: list[str] = []
         if prev:
             for path, name in (
-                ("set_a.answer_in_top3", "Set A top3"),
-                ("set_a.answer_found", "Set A found"),
-                ("set_b.answer_found", "Set B found"),
-                ("code.primary_top5", "코드축 top5"),
+                # Same gates as benchmarks/cycle.py (Sets A/B retired and the
+                # code axis folded on 2026-12-16).
+                ("memory.answer_found", "기억 found"),
+                ("memory.answer_in_top3", "기억 top3"),
             ):
                 cur, old = _cycle_dig(now, path), _cycle_dig(prev, path)
                 if cur is not None and old is not None and cur < old:

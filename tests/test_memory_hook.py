@@ -1348,7 +1348,7 @@ class TestCycleLine:
     def test_silent_when_nothing_moved(self, tmp_path, monkeypatch):
         import datetime
         today = datetime.date.today().isoformat()
-        body = {"date": today, "set_a": {"answer_in_top3": 0.7, "answer_found": 0.9}}
+        body = {"date": today, "memory": {"answer_in_top3": 0.7, "answer_found": 0.9}}
         self._write(tmp_path, "2026-01-01", dict(body, date="2026-01-01"))
         self._write(tmp_path, today, body)
         assert self._line(tmp_path, monkeypatch) == ""
@@ -1357,11 +1357,11 @@ class TestCycleLine:
         import datetime
         today = datetime.date.today().isoformat()
         self._write(tmp_path, "2026-01-01",
-                    {"date": "2026-01-01", "set_a": {"answer_in_top3": 0.7}})
+                    {"date": "2026-01-01", "memory": {"answer_in_top3": 0.7}})
         self._write(tmp_path, today,
-                    {"date": today, "set_a": {"answer_in_top3": 0.65}})
+                    {"date": today, "memory": {"answer_in_top3": 0.65}})
         line = self._line(tmp_path, monkeypatch)
-        assert "Set A top3 0.7→0.65" in line
+        assert "기억 top3 0.7→0.65" in line
 
     def test_unjudged_displacements_are_counted(self, tmp_path, monkeypatch):
         import datetime
