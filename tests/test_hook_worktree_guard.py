@@ -60,7 +60,10 @@ class TestPostMergeExists:
     def test_it_does_not_use_git_delta(self):
         """A merge can move any number of files and has no single diff to
         follow; a full scan skips unchanged files by hash anyway."""
-        assert "--git-delta" not in cli._build_post_merge_script(Path("/venv/python"))
+        body = cli._build_post_merge_script(Path("/venv/python"))
+        # a merge queues FULL; the worker then runs without --git-delta
+        assert 'echo FULL >> "$PENDING"' in body
+        assert "HOOK_DIFF" not in body
 
 
 class TestStaleHooksGetRefreshed:

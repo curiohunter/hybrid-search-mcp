@@ -14,6 +14,28 @@ memory hit), so "is this helping?" can finally be measured.
 
 ### Upgrade impact — read before upgrading
 
+- **Per-prompt pre-fetch injection is off by default.** In real use
+  (2026-10-03 to 10-26) 7% of injections were used (18/245), against 44%
+  of the agent's own `hybrid_search` calls (16/36); every injection still
+  cost ~400 ms, an embedding call and context. Turn it back on with
+  `[hooks] prefetch = true` in `~/.hybrid-search/config.toml` or
+  `HYBRID_SEARCH_PREFETCH=1`. Applies to the Claude Code and Codex hooks.
+  Measurement note: the selfeval pre-fetch lane, and the replay questions it
+  harvested, stop accumulating from this release — compare the tool lane
+  across this date with that in mind.
+- **Git hooks v3: reindex is queued, not launched per event.** Commits,
+  merges and branch switches append to `.hybrid-search/.reindex.pending`;
+  one background worker waits 30 s (`HYBRID_SEARCH_REINDEX_DEBOUNCE`),
+  drains the whole burst at low priority (`nice`, and `taskpolicy -b` on
+  macOS), and keeps triggers that arrive mid-pass. A failed pass re-queues
+  a full scan instead of dropping the batch. post-commit no longer runs
+  `--synthesize`; `maintain` does. Non-ASCII paths in a commit diff are no
+  longer dropped (`core.quotePath=false`). **Existing v2 hooks upgrade
+  themselves on the next reindex** (or run `install-hook`); `doctor` shows
+  `OUTDATED` until then. If `core.hooksPath` points at a tracked directory
+  (e.g. `.husky/`), that upgrade is a working-tree change you will see in
+  `git status`. The queue needs hard links inside `.hybrid-search/`; on a
+  filesystem without them (exFAT, some network mounts) it never runs.
 - **The MCP SDK is capped below 2.0** (`mcp[cli]>=1.0,<2`). mcp 2.x removed
   the low-level `Server.list_tools` / `call_tool` registration this server
   uses, so a fresh install that resolved mcp 2.x started a server that died

@@ -108,6 +108,21 @@ def resolve_project_root(event: dict) -> Path | None:
     return canonical_project_root(event.get("cwd"))
 
 
+def prefetch_enabled() -> bool:
+    """Whether UserPromptSubmit may search and inject unasked.
+
+    Off unless ``[hooks] prefetch = true`` or ``HYBRID_SEARCH_PREFETCH=1``
+    (see ``HooksConfig``). An unreadable config means off: the hook must
+    never fail a prompt, and silence is the safe default.
+    """
+    try:
+        from hybrid_search.config import load_config
+
+        return load_config().hooks.prefetch
+    except Exception:
+        return False
+
+
 def classify_prompt_for_memory(prompt: str) -> bool:
     """Return True when a user prompt should receive memory pre-fetch context."""
     p = (prompt or "").strip()

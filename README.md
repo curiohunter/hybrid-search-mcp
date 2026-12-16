@@ -37,15 +37,15 @@ Day 1 (Claude Code): "portal-v3 인증 흐름이 어떻게 되지?"
                      → answers from code, saves Q&A to .hybrid-search/qa/
 
 Day 2 (Codex):       "portal 인증 어디서 처리해?"
-                     → pre-fetch surfaces Day 1's exchange before Codex even searches
+                     → hybrid_search surfaces Day 1's exchange as a top hit
 ```
 
 The Day-2 turn didn't re-search the code fresh — yesterday's Claude Code
-answer surfaced as context inside Codex. Every answered query becomes a
+answer came back as a search result inside Codex. Every answered query becomes a
 first-class search result for every future query, in either agent.
 
 **Trade-offs you should know up-front** (we've measured them):
-- First-query latency adds **~400 ms** of pre-fetch overhead (vs ~50 ms `grep`). Worth it for exploratory questions; not for `grep`-shaped lookups (and the router knows the difference).
+- Automatic per-prompt pre-fetch is **off by default** (since 0.9). In real use only 7% of injected results were used (18/245), against 44% when the agent called `hybrid_search` itself (16/36) — and every injection costs ~400 ms, an embedding call and context. Turn it on with `[hooks] prefetch = true` if you want it.
 - Embedder = **OpenAI `text-embedding-3-small`** (API key required). **No local embedding backend — by choice, not neglect.** The first version ran local models; bulk-embedding tens of thousands of chunks pinned an M3 MacBook's fans for the entire run and made the machine unusable (CPU path was no better). A full reindex of a 2,000-file project via the API costs cents. If zero-API-key is a hard constraint, this tool isn't for you today; a `backend` config field is reserved and a local ONNX contribution is welcome.
 - **This is not "0-config", and we don't claim it.** Explicit prerequisites: macOS/Linux with **Python 3.11+** and **pipx or uv** already installed, plus an `OPENAI_API_KEY`. From there it's one install + `setup` (Claude) + `setup --codex` (Codex). A stock Mac without those prerequisites will fail at install — see Requirements above for the misleading pip error this produces.
 
@@ -56,7 +56,8 @@ first-class search result for every future query, in either agent.
 into every turn — save is independent of Claude's tool choice, retrieval
 fires before Claude sees exploratory prompts. No stochastic "sometimes
 works" behaviour; every turn persists, every exploratory prompt gets
-pre-enriched.
+pre-enriched. *Since 0.9 that pre-enrichment is opt-in — see the
+trade-offs above.*
 
 > On a 20-query benchmark against `valuein_homepage`,
 > **memory surfaces past Q&A in 80% of repeated queries and 50% of
@@ -83,8 +84,9 @@ Two things make this stack different:
 
 1. **Closed loop, automatic.** The answer to your last question becomes
    indexed context for the next question. No "save this" command, no memory
-   dashboard — every turn persists via the Stop hook, every prompt gets
-   enriched via the UserPromptSubmit hook.
+   dashboard — every turn persists via the Stop hook, and the next
+   `hybrid_search` call finds it (or every prompt is enriched via the
+   UserPromptSubmit hook, if you turn pre-fetch on).
 2. **One memory, two agents.** Claude Code and Codex hooks both read and
    write the same `.hybrid-search/qa/` directory. Yesterday's Claude session
    informs today's Codex session, and vice versa.
@@ -97,7 +99,7 @@ markdown, grep-able and git-able.
 | When you… | What happens |
 |-----------|--------------|
 | Run `hybrid_search` | Query + top-10 results saved to `.hybrid-search/qa/YYYY/MM/*.md` |
-| Run `git commit` | post-commit hook reindexes changed files **and the commit message itself** (with changed-file anchors) |
+| Run `git commit` / merge / switch branch | git hooks queue a reindex of changed files **and the commit message itself** (with changed-file anchors); one background worker waits 30 s and drains a whole burst in one low-priority pass |
 | Ask "how was X built / why did X change" | History-intent detection pulls past conversations, plan docs, **and the commits that changed it** into one answer |
 | Ask "who calls X / where is X used" | A call-graph card (callers + callees with file:line) rides along with the top code hit |
 | Want to see what's been captured | `hybrid-search-mcp viewer --open` — local single-file dashboard, nothing leaves the machine |
@@ -138,8 +140,9 @@ What this table says, plainly:
   **install both; they compose well** (Serena edits symbols, this
   remembers why); claude-context scales to multi-million-LOC monorepos.
 - **Honest concessions:** OpenAI embedding key required (no local
-  backend — tried, laptop couldn't take the bulk load); pre-fetch adds
-  ~400 ms per prompt; and for exact-symbol lookups plain `grep` is still
+  backend — tried, laptop couldn't take the bulk load); per-prompt
+  pre-fetch was measured not to pay for itself and is now opt-in; and for
+  exact-symbol lookups plain `grep` is still
   faster — our router sends those to grep on purpose.
 - **Numbers you can re-run, not vendor slides:** stale-fact supersession
   6/6 on the Korean dev set and 6/6 synthetic on an untouched English
@@ -208,8 +211,12 @@ field is reserved for it).
 ```bash
 export HYBRID_SEARCH_QA_LOG=0     # stop persisting Q&A turns
 export HYBRID_SEARCH_INDEX_QA=0   # stop indexing existing qa logs
-export HYBRID_SEARCH_ROUTER=0     # stop per-prompt pre-fetch injection
 ```
+
+Per-prompt pre-fetch injection is already off by default; `[hooks] prefetch
+= true` in `~/.hybrid-search/config.toml` (or `HYBRID_SEARCH_PREFETCH=1`)
+turns it on. `HYBRID_SEARCH_ROUTER=0` only drops the one-line routing hint
+from an injection; it does not stop the search.
 
 ---
 
@@ -400,7 +407,8 @@ note, and runs a config/handler smoke test including a live
 `codex mcp list` probe. (`install-codex-hook` remains as a deprecated
 alias of the install step, without the smoke test.)
 
-The Codex path uses `UserPromptSubmit` for pre-answer memory injection and
+The Codex path uses `UserPromptSubmit` for pre-answer memory injection
+(opt-in: `[hooks] prefetch = true`; otherwise it only records the prompt) and
 `Stop` for completed-turn persistence. `Stop` writes qa logs tagged
 `trigger: codex_stop_hook` and `client: codex`, so Claude Code and Codex can
 search each other's saved project memory after reindexing.
@@ -751,7 +759,7 @@ different jobs:**
 | | Claude Code auto memory | This Memory Layer |
 |---|---|---|
 | What gets in | rules and decisions the agent chose to write down | code, commits, docs, past Q&A and conversation turns |
-| When it reaches the model | the `MEMORY.md` index, every session; topic files when the agent opens them | search results before each exploratory prompt, plus a short SessionStart summary |
+| When it reaches the model | the `MEMORY.md` index, every session; topic files when the agent opens them | when the agent calls `hybrid_search`, plus a short SessionStart summary (and before each exploratory prompt if pre-fetch is turned on) |
 | Past conversations | not searchable; transcripts are cleaned up after `cleanupPeriodDays` | indexed per turn, searchable after the transcript is gone |
 
 **Do they inject the same thing twice?** We measured it on this repository
@@ -872,20 +880,16 @@ Supported languages: TypeScript, JavaScript, Python, Rust, Go, Ruby, Java, C, C+
 | Operation | Time | Cost |
 |-----------|------|------|
 | First index (1,776 files) | ~165s | ~$0.04 (OpenAI embed) |
-| Git delta (post-commit) | ~2s | Minimal |
+| Git delta (post-commit, queued) | ~2s after a 30 s debounce | Minimal |
 | Search (direct CLI / MCP call) | <2s | Free |
-| **Per-prompt pre-fetch hook** (UserPromptSubmit) | **~400 ms** | Free |
+| Per-prompt pre-fetch hook (UserPromptSubmit, **opt-in**) | ~400 ms | Free |
 | `grep` baseline (for context) | ~50 ms | Free |
 
-The ~400 ms pre-fetch is the price you pay on **every** user prompt — that's
-what lets memory and routing context arrive *before* the agent picks a tool.
-For grep-shaped lookups (exact symbol, file path, error string) the router
-detects this and the hook stays lightweight; for exploratory questions the
-overhead pays for itself in 1.5–2× time saved downstream (valuein field
-report v2).
-
-If you want a hard off-switch: `export HYBRID_SEARCH_ROUTER=0` disables the
-pre-fetch entirely.
+With pre-fetch on, the ~400 ms is the price of **every** exploratory prompt
+— it lets memory arrive *before* the agent picks a tool. It is off by
+default because the measured return did not cover that price: 7% of
+injections were used, against 44% of the agent's own `hybrid_search` calls
+(valuein, 2026-10-03 to 10-26). `[hooks] prefetch = true` turns it on.
 
 ---
 
@@ -920,7 +924,7 @@ pre-fetch entirely.
 | `reindex --force --cwd .` | Full reindex |
 | `stale --cwd .` | Check stale wiki pages |
 | `viewer --cwd . [--open]` | Local memory dashboard (`.hybrid-search/viewer.html`) |
-| `install-hook --cwd .` | Install post-commit + post-checkout hooks + `.gitignore` entries |
+| `install-hook --cwd .` | Install post-commit + post-merge + post-checkout hooks (queued, debounced reindex) + `.gitignore` entries |
 | `setup --codex --cwd .` | Codex: plugin manifest + hooks + user-level MCP config + smoke test |
 | `annotate-wiki --cwd .` | Inject god-nodes Top-N into wiki/index.md (idempotent) |
 | `god-nodes --cwd .` | Top-N authority chunks by call-graph in-degree |
