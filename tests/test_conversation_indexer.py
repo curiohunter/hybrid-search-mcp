@@ -380,6 +380,87 @@ class TestMemorableTurnGate:
         assert [c.turn_index for c in chunks] == [0, 2]
 
 
+class TestExcerptKeepsTheConclusion:
+    """A long turn is narration first and the answer last; clipping keeps the answer.
+
+    2026-12-16: 11.6% of a real corpus's turns ran past the excerpt cap, and
+    the old head-only clip threw away exactly the part that holds the decision.
+    """
+
+    def _turn(self, tmp_path, *assistant_texts):
+        import json as _json
+
+        from hybrid_search.index.transcript_source import parse_claude_transcript
+
+        prompt = {"type": "user", "message": {"role": "user", "content": "이름을 어떻게 정리할까"}}
+        lines = [_json.dumps(prompt)]
+        lines += [
+            _json.dumps(
+                {"type": "assistant", "message": {"content": [{"type": "text", "text": t}]}},
+                ensure_ascii=False,  # Claude Code writes raw UTF-8, U+2028 included
+            )
+            for t in assistant_texts
+        ]
+        path = tmp_path / "s.jsonl"
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (chunk,) = parse_claude_transcript(path)
+        return chunk.assistant_excerpt
+
+    def test_conclusion_past_the_cap_survives(self, tmp_path):
+        from hybrid_search.index.transcript_source import ASSISTANT_EXCERPT_MAX
+
+        narration = "먼저 화면 코드를 확인합니다. " * 200
+        excerpt = self._turn(tmp_path, narration, "결론: 카드는 하나로 합칩니다.")
+
+        assert "결론: 카드는 하나로 합칩니다." in excerpt
+        assert excerpt.startswith("먼저 화면 코드를 확인합니다.")
+        assert len(excerpt) <= ASSISTANT_EXCERPT_MAX + len(" … ")
+
+    def test_short_turn_is_untouched(self, tmp_path):
+        excerpt = self._turn(tmp_path, "확인합니다.", "카드는 하나로 합칩니다.")
+
+        assert excerpt == "확인합니다.\n카드는 하나로 합칩니다."
+
+    def test_clip_keeps_head_and_tail(self):
+        from hybrid_search.index.transcript_source import _clip_keep_end
+
+        text = "가" * 50 + "나" * 100 + "다" * 50
+
+        clipped = _clip_keep_end(text, limit=100, head=20)
+
+        assert clipped == "가" * 20 + " … " + "나" * 30 + "다" * 50
+
+    def test_project_path_comes_from_outside_a_turn_or_a_prompt(self, tmp_path):
+        """cwd on assistant activity inside a turn is never read."""
+        import json as _json
+
+        from hybrid_search.index.transcript_source import parse_claude_transcript
+
+        def rec(kind, text, cwd=None):
+            body = {"role": kind, "content": text} if kind == "user" else {
+                "content": [{"type": "text", "text": text}]}
+            out = {"type": kind, "message": body}
+            return _json.dumps({**out, "cwd": cwd} if cwd else out)
+
+        path = tmp_path / "s.jsonl"
+        path.write_text("\n".join([
+            rec("user", "첫 질문은 무엇이었나"),
+            rec("assistant", "첫 답변입니다.", cwd="/inside/turn"),
+            rec("user", "둘째 질문은 무엇이었나", cwd="/from/prompt"),
+            rec("assistant", "둘째 답변입니다.", cwd="/inside/again"),
+        ]) + "\n", encoding="utf-8")
+
+        chunks = parse_claude_transcript(path)
+
+        assert [c.project_path for c in chunks] == ["", "/from/prompt"]
+
+    def test_line_separator_inside_a_string_does_not_drop_the_record(self, tmp_path):
+        """JSON may carry a raw U+2028; only newline ends a JSONL record."""
+        excerpt = self._turn(tmp_path, "앞 문장 뒤 문장으로 결론을 냅니다.")
+
+        assert "뒤 문장으로 결론을 냅니다." in excerpt
+
+
 class TestReflectionBacklogMarker:
     """A stalled Reflector must announce itself, like STALE.md does for wiki."""
 
