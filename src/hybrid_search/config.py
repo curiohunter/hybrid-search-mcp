@@ -184,13 +184,18 @@ class MemoryIntegrityConfig:
 class MemoryConfig:
     """Retention for the qa_log Memory Layer.
 
-    journald-style two-ceiling policy: whichever limit binds first prunes.
-    Defaults are generous — a project answering 20 Q&A/day reaches 2000 in
-    ~3 months. Users who want no retention at all set ``auto_prune=false``.
+    journald-style two-ceiling policy: whichever limit binds first prunes;
+    0 turns a ceiling off. Both are off by default since 2026-12-16. The
+    old 90 days / 2,000 files assumed ~20 records a day; a busy project
+    writes over 1,000 a month, so the count ceiling kept only the last six
+    or seven weeks and deleted (not archived) every older decision record —
+    the memory this tool exists to keep. Low-value records are filtered by
+    the quality gates at write time, not by age. Set a ceiling here if disk
+    or index size matters more to you than old answers.
     """
     auto_prune: bool = True
-    retention_days: int = 90
-    max_files: int = 2000
+    retention_days: int = 0
+    max_files: int = 0
     # First-run safety: when True, the first auto-prune on a project is a
     # dry-run that reports what WOULD be deleted but doesn't touch disk. The
     # user must run ``hybrid-search qa-prune --confirm-first-run`` (or set
@@ -383,8 +388,8 @@ def load_config(config_path: Path | None = None) -> Config:
     )
     memory = MemoryConfig(
         auto_prune=bool(mem_raw.get("auto_prune", True)),
-        retention_days=int(mem_raw.get("retention_days", 90)),
-        max_files=int(mem_raw.get("max_files", 2000)),
+        retention_days=int(mem_raw.get("retention_days", 0)),
+        max_files=int(mem_raw.get("max_files", 0)),
         require_first_run_confirm=bool(
             mem_raw.get("require_first_run_confirm", True)
         ),
@@ -515,10 +520,11 @@ content_roots = ["docs/learning", "학습", "자료", "materials", "book", "책"
 # Memory Layer retention policy. Two ceilings, either can trigger prune.
 # auto_prune: apply the policy automatically on every reindex.
 auto_prune = true
-# retention_days: delete qa logs older than this.
-retention_days = 90
-# max_files: keep at most this many qa logs (newest first).
-max_files = 2000
+# retention_days: delete qa logs older than this. 0 = keep forever.
+retention_days = 0
+# max_files: keep at most this many qa logs (newest first). 0 = no ceiling.
+# Off by default: old decision records are the point of this memory.
+max_files = 0
 # require_first_run_confirm: the first auto-prune on a project runs dry-run
 # and asks the user to confirm by running `hybrid-search qa-prune
 # --older-than 90d --confirm-first-run` once. Set to false to skip the gate.

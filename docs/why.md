@@ -4,6 +4,10 @@ A short, factual account of what the maintainer needed, what didn't work,
 what was built, and what it costs. No origin story — just the parts that
 inform whether this tool is for you.
 
+> **Note (2026-12):** the Codex integration described below was removed;
+> the tool now wires into Claude Code only. Codex transcripts already on
+> disk are still indexed and searchable. The account is left as written.
+
 ---
 
 ## The problem

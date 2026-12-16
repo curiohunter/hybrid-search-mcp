@@ -485,7 +485,9 @@ def auto_prune(
     - ``retention_days`` — delete anything older than this many days.
     - ``max_files`` — after age-prune, keep at most this many of the newest.
 
-    Passing ``None`` for either disables that ceiling. Returns a merged
+    ``None`` or ``0`` disables a ceiling — for both. ``max_files=0`` used to
+    mean "keep none" while ``retention_days=0`` meant "no limit"; one
+    spelling deleting everything was a trap. Returns a merged
     ``PruneResult`` listing every file that would be (or was) removed.
     """
     merged_deleted: list[Path] = []
@@ -499,7 +501,7 @@ def auto_prune(
         merged_skipped.extend(age_result.skipped)
         merged_dirs.extend(age_result.dirs_removed)
 
-    if max_files is not None and max_files >= 0:
+    if max_files is not None and max_files > 0:
         count_result = prune_keep_latest(project_root, max_files, dry_run=dry_run)
         # Avoid double-counting: filter out files already removed in the age pass.
         already = set(merged_deleted)
