@@ -13,7 +13,6 @@ from hybrid_search.memory.routing_template import (
     LEGACY_CLAUDE_MARKER,
     ROUTING_BODY,
     RoutingBlock,
-    agents_block,
     apply_update,
     claude_block,
     plan_update,
@@ -159,24 +158,6 @@ def test_migrates_legacy_claude_at_same_position(tmp_path: Path) -> None:
     assert apply_update(path, claude_block()).status == "no_change"
 
 
-def test_migrates_legacy_agents(tmp_path: Path) -> None:
-    path = tmp_path / "AGENTS.md"
-    path.write_text(
-        "# Rules\n\n"
-        f"{LEGACY_AGENTS_MARKER}\n"
-        "## Hybrid Search Memory\n"
-        "- old\n\n"
-        "Keep\n",
-        encoding="utf-8",
-    )
-    result = apply_update(path, agents_block())
-    text = path.read_text(encoding="utf-8")
-    assert result.status == "migrate_legacy"
-    assert LEGACY_AGENTS_MARKER not in text
-    assert "<!-- BEGIN hybrid-search-mcp routing v1 -->" in text
-    assert "Keep\n" in text
-
-
 @pytest.mark.parametrize(
     "content,msg",
     [
@@ -201,6 +182,25 @@ def test_force_corrupted_rewrites_cleanly(tmp_path: Path) -> None:
     assert "prefix" in text
 
 
+def test_force_strips_legacy_agents_marker(tmp_path: Path) -> None:
+    # The Codex integration (which wrote AGENTS.md) is gone, but its legacy
+    # marker must still be recognised so a forced rewrite cleans it out.
+    path = tmp_path / "CLAUDE.md"
+    path.write_text(
+        "prefix\n"
+        f"{LEGACY_AGENTS_MARKER}\n"
+        "## Hybrid Search Memory\n"
+        "- old\n\n"
+        "<!-- BEGIN hybrid-search-mcp routing v1 -->\nold\n",
+        encoding="utf-8",
+    )
+    apply_update(path, claude_block(), force=True)
+    text = path.read_text(encoding="utf-8")
+    assert LEGACY_AGENTS_MARKER not in text
+    assert "prefix" in text
+    assert text.count("hybrid-search-mcp routing v1") == 2
+
+
 def test_preserves_bytes_outside_marker_pair(tmp_path: Path) -> None:
     path = tmp_path / "CLAUDE.md"
     before = "alpha\n\n"
@@ -210,13 +210,6 @@ def test_preserves_bytes_outside_marker_pair(tmp_path: Path) -> None:
     text = path.read_text(encoding="utf-8")
     assert text.startswith(before)
     assert text.endswith(after)
-
-
-def test_agents_path_uses_same_algorithm(tmp_path: Path) -> None:
-    path = tmp_path / "AGENTS.md"
-    result = apply_update(path, agents_block())
-    assert result.status == "fresh_install"
-    assert ROUTING_BODY.strip() in path.read_text(encoding="utf-8")
 
 
 def test_dry_run_returns_diff_without_writing(tmp_path: Path) -> None:

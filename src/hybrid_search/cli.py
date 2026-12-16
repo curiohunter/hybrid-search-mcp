@@ -35,7 +35,6 @@ from hybrid_search.memory.routing_template import (
     BEGIN_RE,
     LEGACY_CLAUDE_MARKER,
     ROUTING_BODY,
-    agents_block,
     apply_update,
     claude_block,
 )
@@ -1352,22 +1351,10 @@ def _memory_health(project_path: Path) -> dict[str, object]:
         ])
     ]
 
-    try:
-        from hybrid_search import codex_hooks
-
-        codex = codex_hooks.codex_status(project_path)
-    except Exception:
-        codex = {
-            "project_hooks": False,
-            "user_hooks": False,
-            "project_feature": False,
-            "project_mcp": False,
-            "user_feature": False,
-            "user_mcp": False,
-        }
-
     qa_indexes = list(reader.iter_qa_indexes(project_path))
     trigger_counts: Counter[str] = Counter(idx.trigger or "legacy" for idx in qa_indexes)
+    # ``codex_stop_hook`` records predate the Codex integration's removal;
+    # they are still on disk and still count as completed turns.
     completed_triggers = {"stop_hook", "codex_stop_hook"}
     completed_count = sum(trigger_counts[t] for t in completed_triggers)
     mcp_tool_count = trigger_counts["mcp_tool"]
@@ -1376,7 +1363,6 @@ def _memory_health(project_path: Path) -> dict[str, object]:
     last_compaction = _last_mtime(cards.card_dir(project_path))
     cards_indexed = _memory_cards_indexed(project_path)
     routing_present = _CLAUDE_MD_MARKER in _safe_read_text(project_path / "CLAUDE.md")
-    agents_present = "<!-- hybrid-search-mcp:codex-routing -->" in _safe_read_text(project_path / "AGENTS.md")
     try:
         config = load_config()
         excluded_summary = excluded_paths_summary(project_path, config.indexing).counts
@@ -1388,11 +1374,6 @@ def _memory_health(project_path: Path) -> dict[str, object]:
         "claude_count": claude_count,
         "claude_missing": claude_missing,
         "claude_sources": claude_sources,
-        "codex": codex,
-        "codex_ready": bool(
-            (codex.get("project_hooks") and codex.get("project_feature") and codex.get("project_mcp"))
-            or (codex.get("user_hooks") and codex.get("user_feature") and codex.get("user_mcp"))
-        ),
         "qa_count": len(qa_indexes),
         "completed_qa_count": completed_count,
         "mcp_tool_count": mcp_tool_count,
@@ -1402,7 +1383,6 @@ def _memory_health(project_path: Path) -> dict[str, object]:
         "cards_indexed": cards_indexed,
         "last_compaction": last_compaction,
         "routing_present": routing_present,
-        "agents_present": agents_present,
         "excluded_paths_summary": excluded_summary,
         "recent_cards": card_items[:8],
         "recent_qa": qa_indexes[:8],
@@ -1486,7 +1466,6 @@ def _memory_cards_indexed(project_path: Path) -> bool:
 def _print_doctor_report(health: dict[str, object]) -> None:
     ready = (
         health["claude_count"] == 4
-        and bool(health["codex_ready"])
         and int(health["card_count"]) > 0
         and (bool(health["cards_indexed"]) or int(health["card_count"]) == 0)
     )
@@ -1495,21 +1474,6 @@ def _print_doctor_report(health: dict[str, object]) -> None:
     missing = health["claude_missing"]
     miss = f" (missing {', '.join(missing)})" if missing else ""
     print(f"Claude: {health['claude_count']}/4 hooks{miss}")
-    codex = health["codex"]
-    codex_parts = []
-    if codex.get("project_hooks"):
-        codex_parts.append("project hooks")
-    if codex.get("project_feature"):
-        codex_parts.append("project feature")
-    if codex.get("project_mcp"):
-        codex_parts.append("project MCP")
-    if codex.get("user_hooks"):
-        codex_parts.append("user hooks")
-    if codex.get("user_feature"):
-        codex_parts.append("user feature")
-    if codex.get("user_mcp"):
-        codex_parts.append("user MCP")
-    print(f"Codex:  {', '.join(codex_parts) if codex_parts else 'missing'}")
     print(
         f"Corpus: qa={health['qa_count']}, cards={health['card_count']}, "
         f"facts={health['fact_count']}"
@@ -1530,9 +1494,9 @@ def _print_doctor_report(health: dict[str, object]) -> None:
         print(f"  manual: {int(excluded.get('manual', 0))}")
 
     fixes: list[str] = []
-    if health["claude_count"] != 4 or not health["codex_ready"]:
+    if health["claude_count"] != 4:
         fixes.append("hybrid-search-mcp setup --cwd .")
-        fixes.append("restart Claude/Codex")
+        fixes.append("restart Claude Code")
     if int(health["qa_count"]) > 0 and int(health["card_count"]) == 0:
         fixes.append("hybrid-search-mcp memory refresh --cwd .")
     if int(health["card_count"]) > 0 and not health["cards_indexed"]:
@@ -1873,49 +1837,6 @@ def _check_project_status(project_path: Path) -> None:
         )
     except Exception:
         print("  ⚠ Memory corpus status unavailable")
-
-    # Codex memory hooks / MCP config
-    try:
-        from hybrid_search import codex_hooks
-
-        cstat = codex_hooks.codex_status(project_path)
-        project_hook_ok = bool(cstat["project_hooks"])
-        user_hook_ok = bool(cstat["user_hooks"])
-        any_hook_ok = project_hook_ok or user_hook_ok
-        detail = []
-        if project_hook_ok:
-            detail.append("project")
-        if user_hook_ok:
-            detail.append("user")
-        print(
-            f"  {_status_mark(any_hook_ok)} Codex hooks:                 "
-            f"{', '.join(detail) if detail else 'MISSING'}"
-        )
-        codex_cfg_ok = (
-            (cstat["project_feature"] and cstat["project_mcp"])
-            or (cstat["user_feature"] and cstat["user_mcp"])
-        )
-        cfg_detail = []
-        if cstat["project_feature"]:
-            cfg_detail.append("project feature")
-        if cstat["project_mcp"]:
-            cfg_detail.append("project MCP")
-        if cstat["user_feature"]:
-            cfg_detail.append("user feature")
-        if cstat["user_mcp"]:
-            cfg_detail.append("user MCP")
-        print(
-            f"  {_status_mark(codex_cfg_ok, warn=any_hook_ok and not codex_cfg_ok)} "
-            f"Codex config:                {', '.join(cfg_detail) if cfg_detail else 'MISSING'}"
-        )
-        if project_hook_ok:
-            print("    Note: project-local Codex hooks require the project .codex layer to be trusted.")
-        if cstat["agents_override"]:
-            print("  ⚠ AGENTS.override.md present     (it takes precedence over AGENTS.md)")
-        if cstat["agents_near_limit"]:
-            print("  ⚠ AGENTS.md near 32 KiB limit    (Codex may truncate project docs)")
-    except Exception:
-        print("  ⚠ Codex status unavailable")
 
 
 def cmd_status(args: argparse.Namespace) -> None:
@@ -3789,14 +3710,6 @@ def cmd_qa_hook(args: argparse.Namespace) -> None:
     sys.exit(rc)
 
 
-def cmd_codex_hook(args: argparse.Namespace) -> None:
-    """Codex hook entry — read JSON from stdin, always emit JSON on stdout."""
-    from hybrid_search import codex_hooks
-
-    rc = codex_hooks.cli_main()
-    sys.exit(rc)
-
-
 def cmd_wiki_cleanup(args: argparse.Namespace) -> None:
     """Delete orphan wiki pages (DB-based detection)."""
     from hybrid_search import wiki_cleanup
@@ -3871,61 +3784,6 @@ def cmd_install_memory_hook(args: argparse.Namespace) -> None:
         msg.append(f"refreshed {updated} stale Python path(s)")
     print(f"Memory hook: {'; '.join(msg)} → {settings_path}")
     print("  Restart any running Claude Code sessions to pick up the change.")
-
-
-def cmd_install_codex_hook(args: argparse.Namespace) -> None:
-    """Install Codex lifecycle hooks and MCP config.
-
-    P0-3: also writes the ``.codex-plugin/plugin.json`` manifest so
-    plugin-aware Codex versions get hooks + MCP from one file. This
-    command remains the compatibility alias; ``setup --codex`` is the
-    first-class path (install + smoke test).
-    """
-    from hybrid_search import codex_hooks, codex_plugin
-
-    project_root = Path(args.cwd).resolve()
-    user = bool(getattr(args, "user", False))
-    dry_run = bool(getattr(args, "dry_run", False))
-    if dry_run:
-        result = codex_hooks.install_codex_hook(
-            project_root, user=user, dry_run=True,
-        )
-    else:
-        combined = codex_plugin.install_codex_plugin(project_root, user=user)
-        result = dict(combined["legacy"])
-        result["status"] = combined["status"]
-        print(
-            f"Plugin manifest: {combined['manifest_path']}"
-            + (" (written)" if combined["manifest_changed"] else " (unchanged)")
-        )
-    scope = "user" if result.get("user") else "project"
-    if result["status"] == "dry-run":
-        print(
-            f"Would install Codex memory hook ({scope}) → "
-            f"{result['hooks_path']} and {result['config_path']}"
-        )
-        return
-    if result["status"] == "exists":
-        print(f"Codex memory hook already present ({scope}) — nothing to do.")
-    else:
-        parts = []
-        if result.get("added"):
-            parts.append(f"installed {result['added']} hook block(s)")
-        if result.get("updated"):
-            parts.append(f"refreshed {result['updated']} stale Python path(s)")
-        if result.get("feature_changed"):
-            parts.append("enabled hooks")
-        if result.get("mcp_changed"):
-            parts.append("registered MCP server")
-        if result.get("gitignore_changed"):
-            parts.append("updated .gitignore")
-        if result.get("agents_changed"):
-            parts.append("updated AGENTS.md")
-        print(f"Codex memory hook: {'; '.join(parts) or 'updated'}")
-    print(f"  hooks: {result['hooks_path']}")
-    print(f"  config: {result['config_path']}")
-    if not result.get("user"):
-        print("  Start Codex in this trusted project and run status/smoke checks before relying on it.")
 
 
 def cmd_qa_reflect(args: argparse.Namespace) -> None:
@@ -4345,42 +4203,7 @@ def cmd_doctor(args: argparse.Namespace) -> None:
     root = _resolve_memory_root(args)
     if root is None:
         sys.exit(1)
-    if getattr(args, "codex", False):
-        _run_codex_smoke(root)
-        return
     _print_doctor_report(_memory_health(root))
-
-
-def _run_codex_smoke(project_root: Path) -> None:
-    """P0-3 config/handler smoke — NOT an install E2E (see CX-T2/T3)."""
-    from hybrid_search import codex_plugin
-
-    checks = codex_plugin.smoke_test(project_root)
-    print("Codex config/handler smoke")
-    print()
-    failed = 0
-    skipped = 0
-    for c in checks:
-        if getattr(c, "skipped", False):
-            mark = "SKIP"
-            skipped += 1
-        elif c.ok:
-            mark = "PASS"
-        else:
-            mark = "FAIL"
-            failed += 1
-        print(f"  [{mark}] {c.name}: {c.detail}")
-    print()
-    if failed:
-        print(f"{failed} check(s) failed. Run `hybrid-search-mcp setup --codex --cwd .` "
-              "then restart Codex in this project.")
-        sys.exit(1)
-    passed = len(checks) - failed - skipped
-    print(f"Config/handler smoke green ({passed} pass"
-          + (f", {skipped} skip" if skipped else "") + ").")
-    print("Note: this verifies configuration and handlers, not a live install — "
-          "the full E2E (subprocess hook, MCP handshake, cross-agent recall) "
-          "is a separate release gate.")
 
 
 def cmd_memory_refresh(args: argparse.Namespace) -> None:
@@ -4398,11 +4221,10 @@ def cmd_memory_refresh(args: argparse.Namespace) -> None:
     print()
     print("Hooks")
     print(f"  Claude: {before['claude_count']}/4 {'ready' if before['claude_count'] == 4 else 'incomplete'}")
-    print(f"  Codex:  {'ready' if before['codex_ready'] else 'incomplete'}")
-    if not args.allow_incomplete_hooks and (before["claude_count"] != 4 or not before["codex_ready"]):
+    if not args.allow_incomplete_hooks and before["claude_count"] != 4:
         print()
         print("Memory refresh stopped because hooks are incomplete.")
-        print("Run `hybrid-search-mcp setup --cwd .`, restart Claude/Codex, then retry.")
+        print("Run `hybrid-search-mcp setup --cwd .`, restart Claude Code, then retry.")
         sys.exit(1)
 
     compact = cards.compact_qa_to_cards(root, since=args.since, limit=args.limit)
@@ -4542,8 +4364,6 @@ def _write_memory_report(project_root: Path) -> Path:
     warnings: list[str] = []
     if health["claude_count"] != 4:
         warnings.append("Claude Stop/UserPromptSubmit memory hooks are incomplete.")
-    if not health["codex_ready"]:
-        warnings.append("Codex memory hooks or project MCP config are incomplete.")
     if int(health["card_count"]) == 0:
         warnings.append("No memory cards exist yet.")
     if int(health["mcp_tool_count"]) > int(health["completed_qa_count"]):
@@ -4596,7 +4416,6 @@ def _write_memory_report(project_root: Path) -> Path:
       <h2>Readiness</h2>
       <div class="grid">
         <div class="metric"><span>Claude hooks</span><b>{health['claude_count']}/4</b></div>
-        <div class="metric"><span>Codex</span><b>{'ready' if health['codex_ready'] else 'missing'}</b></div>
         <div class="metric"><span>Cards indexed</span><b>{'yes' if health['cards_indexed'] else 'no'}</b></div>
         <div class="metric"><span>Last compaction</span><b>{html.escape(health['last_compaction'].date().isoformat() if isinstance(health['last_compaction'], datetime) else 'never')}</b></div>
       </div>
@@ -4626,7 +4445,7 @@ def _write_memory_report(project_root: Path) -> Path:
     <section>
       <h2>Warnings</h2>
       <ul>{warn_html}</ul>
-      <p>Fix path: <code>hybrid-search-mcp setup --cwd .</code>, restart Claude/Codex, then <code>hybrid-search-mcp memory refresh --cwd .</code>.</p>
+      <p>Fix path: <code>hybrid-search-mcp setup --cwd .</code>, restart Claude Code, then <code>hybrid-search-mcp memory refresh --cwd .</code>.</p>
     </section>
   </main>
 </body>
@@ -5048,14 +4867,14 @@ def _conv_backfill_gate(project_path: Path, project_dir: Path, limit: float) -> 
 
 
 def cmd_index_conversations(args: argparse.Namespace) -> None:
-    """Index Claude Code + Codex transcripts for the project at cwd.
+    """Index Claude Code transcripts for the project at cwd.
 
     Without ``--transcript`` it scans all of the project's transcripts
-    (``~/.claude/projects/<slug>/*.jsonl`` + Codex sessions whose
-    ``session_meta.cwd`` matches). With ``--transcript`` it indexes a single
-    session file — the cheap per-turn path the Stop hooks call. Each turn
-    becomes a searchable ``conv_turn`` chunk: cross-tool recall where a
-    question answered in one agent becomes context the other can find.
+    (``~/.claude/projects/<slug>/*.jsonl``, plus any Codex sessions already
+    on disk whose ``session_meta.cwd`` matches — the Codex integration is
+    gone but its past transcripts stay searchable). With ``--transcript`` it
+    indexes a single session file — the cheap per-turn path the Stop hook
+    calls. Each turn becomes a searchable ``conv_turn`` chunk.
     """
     from hybrid_search.project import canonical_project_root, project_hash
     from hybrid_search.storage.indexes import get_project_dir
@@ -5109,11 +4928,11 @@ def cmd_index_conversations(args: argparse.Namespace) -> None:
 
 
 def cmd_maintain(args: argparse.Namespace) -> None:
-    """Codex-friendly maintenance wrapper for index + wiki synthesis lifecycle.
+    """Non-interactive maintenance wrapper for index + wiki synthesis lifecycle.
 
-    Claude Code has a `/maintain` skill that can spawn synthesis agents. Codex
-    does not have that skill surface, so this CLI command performs the
-    deterministic parts and gives an explicit handoff when LLM-authored
+    Claude Code has a `/maintain` skill that can spawn synthesis agents. This
+    CLI command performs the deterministic parts without that skill surface
+    (scripts, terminals) and gives an explicit handoff when LLM-authored
     synthesis files are still needed.
     """
     project_root = Path(args.cwd).resolve()
@@ -5206,33 +5025,10 @@ def cmd_setup(args: argparse.Namespace) -> None:
     dry_run = bool(getattr(args, "dry_run", False))
     force = bool(getattr(args, "force", False))
 
-    # P0-3 — first-class Codex path: manifest + hooks + MCP + smoke test
-    # in one command. The Claude side is the plain `setup`; the goal is
-    # "both agents connected in five minutes", one command each.
-    if getattr(args, "codex", False):
-        from hybrid_search import codex_plugin
-
-        if dry_run:
-            print(f"Would write {codex_plugin.manifest_path(project_path)} "
-                  "plus Codex hooks/config, then run the smoke test.")
-            return
-        result = codex_plugin.install_codex_plugin(project_path, force=force)
-        print(
-            f"Plugin manifest: {result['manifest_path']}"
-            + (" (written)" if result["manifest_changed"] else " (unchanged)")
-        )
-        legacy = result["legacy"]
-        print(f"Hooks: {legacy['hooks_path']}")
-        print(f"Config: {legacy['config_path']}")
-        print()
-        _run_codex_smoke(project_path)
-        return
-
     if dry_run:
         try:
             for path, block in (
                 (project_path / "CLAUDE.md", claude_block()),
-                (project_path / "AGENTS.md", agents_block()),
             ):
                 result = apply_update(path, block, dry_run=True, force=force)
                 if result.diff:
@@ -5463,11 +5259,10 @@ def cmd_setup(args: argparse.Namespace) -> None:
         # session needs; per-project onboarding happens via the auto_index
         # PreToolUse hook the first time a project file is Read.
         print()
-        print("Setup complete (global only). Restart Claude/Codex to apply changes.")
+        print("Setup complete (global only). Restart Claude Code to apply changes.")
         return
 
     try:
-        from hybrid_search import codex_hooks
         from hybrid_search import hooks as memory_hooks
 
         project_settings = project_path / ".claude" / "settings.local.json"
@@ -5476,12 +5271,6 @@ def cmd_setup(args: argparse.Namespace) -> None:
             print(f"Claude memory hooks already present: {project_settings}")
         else:
             print(f"Claude memory hooks installed: {project_settings}")
-
-        codex_result = codex_hooks.install_codex_hook(project_path, force=force)
-        if codex_result["status"] == "exists":
-            print(f"Codex memory hooks already present: {codex_result['hooks_path']}")
-        else:
-            print(f"Codex memory hooks installed: {codex_result['hooks_path']}")
 
         _ensure_claude_md(str(project_path), force=force)
         _ensure_gitignore_entries(project_path)
@@ -5493,10 +5282,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
 
     print()
     health = _memory_health(project_path)
-    print(
-        f"Claude memory hooks: {health['claude_count']}/4; "
-        f"Codex hooks: {'ready' if health['codex_ready'] else 'incomplete'}"
-    )
+    print(f"Claude memory hooks: {health['claude_count']}/4")
 
     embedding = _setup_embedding(args)
     print()
@@ -5509,7 +5295,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
     from hybrid_search import notices
 
     _print_notices([notices.retention_notice()] if notices.retention_notice() else [])
-    print("Setup complete. Restart Claude/Codex to apply changes.")
+    print("Setup complete. Restart Claude Code to apply changes.")
     if embedding.configured:
         print("Next: `hybrid-search-mcp index .` builds this project's index.")
 
@@ -5691,19 +5477,6 @@ def cmd_teardown(args: argparse.Namespace) -> None:
         _save_skill_manifest(skills_dst, manifest)
     else:
         (skills_dst / _SKILL_MANIFEST_NAME).unlink(missing_ok=True)
-
-    # P0-3 — user-scoped Codex plugin manifest is global surface too.
-    # Project-scoped .codex-plugin/ stays, same policy as .codex/hooks.json.
-    from hybrid_search import codex_plugin as _codex_plugin
-
-    user_manifest = _codex_plugin.manifest_path(Path("."), user=True)
-    if user_manifest.exists():
-        user_manifest.unlink()
-        try:
-            user_manifest.parent.rmdir()
-        except OSError:
-            pass
-        removed.append(f"Codex plugin manifest ({user_manifest})")
 
     if removed:
         for item in removed:
@@ -6225,7 +5998,7 @@ def main() -> None:
 
     p_conv = sub.add_parser(
         "index-conversations",
-        help="Index Claude Code + Codex transcripts for cross-tool recall",
+        help="Index Claude Code transcripts (and Codex transcripts already on disk) for recall",
     )
     p_conv.add_argument("--cwd", default=".", help="Project directory (default: .)")
     p_conv.add_argument(
@@ -6289,11 +6062,6 @@ def main() -> None:
         "--yes", "-y", action="store_true",
         help="Never prompt, even on a terminal",
     )
-    p_setup.add_argument(
-        "--codex",
-        action="store_true",
-        help="Codex side: write .codex-plugin manifest + hooks + MCP, then smoke test",
-    )
 
     sub.add_parser(
         "teardown",
@@ -6303,13 +6071,8 @@ def main() -> None:
     p_doctor = sub.add_parser("doctor", help="Diagnose Memory Layer setup and corpus health")
     p_doctor.add_argument("--cwd", default=".", help="Project directory (auto-detect)")
     p_doctor.add_argument("--project", help="Project name (overrides --cwd)")
-    p_doctor.add_argument(
-        "--codex",
-        action="store_true",
-        help="Run the Codex smoke test: hooks, Stop-event roundtrip, MCP, shared root",
-    )
 
-    p_maintain = sub.add_parser("maintain", help="Codex-friendly index/wiki maintenance")
+    p_maintain = sub.add_parser("maintain", help="Non-interactive index/wiki maintenance")
     p_maintain.add_argument("--cwd", default=".", help="Project directory")
     p_maintain.add_argument(
         "--force-reindex",
@@ -6612,7 +6375,7 @@ def main() -> None:
     p_refresh.add_argument(
         "--allow-incomplete-hooks",
         action="store_true",
-        help="Run even when Claude/Codex hooks are incomplete",
+        help="Run even when Claude Code hooks are incomplete",
     )
 
     p_recall = memory_sub.add_parser("recall", help="Memory-first search over cards and qa logs")
@@ -6665,10 +6428,6 @@ def main() -> None:
         "qa-hook",
         help="Claude Code PreToolUse/SessionStart hook entry (reads stdin JSON)",
     )
-    sub.add_parser(
-        "codex-hook",
-        help="Codex lifecycle hook entry (reads stdin JSON, writes JSON)",
-    )
 
     p_wiki_clean = sub.add_parser(
         "wiki-cleanup",
@@ -6700,24 +6459,6 @@ def main() -> None:
              "'local' = .claude/settings.local.json (default, gitignored)",
     )
     p_install_hook.add_argument("--dry-run", action="store_true")
-
-    p_install_codex = sub.add_parser(
-        "install-codex-hook",
-        help="Install Codex memory hooks plus Codex MCP config",
-    )
-    p_install_codex.add_argument("--cwd", default=".", help="Project directory")
-    p_install_codex.add_argument(
-        "--user",
-        action="store_true",
-        help="Install into ~/.codex instead of project .codex",
-    )
-    p_install_codex.add_argument(
-        "--target",
-        choices=("local", "user"),
-        default=None,
-        help="Alias for scope selection: local = project .codex, user = ~/.codex",
-    )
-    p_install_codex.add_argument("--dry-run", action="store_true")
 
     p_sub = sub.add_parser("subgraph", help="N-hop forward+reverse call graph around a chunk/symbol")
     p_sub.add_argument("symbol", help="Chunk_id, qualified_name, or symbol name")
@@ -6846,14 +6587,8 @@ def main() -> None:
         cmd_qa_prune(args)
     elif args.command == "qa-hook":
         cmd_qa_hook(args)
-    elif args.command == "codex-hook":
-        cmd_codex_hook(args)
     elif args.command == "install-memory-hook":
         cmd_install_memory_hook(args)
-    elif args.command == "install-codex-hook":
-        if getattr(args, "target", None) == "user":
-            args.user = True
-        cmd_install_codex_hook(args)
     elif args.command == "wiki-cleanup":
         cmd_wiki_cleanup(args)
     else:

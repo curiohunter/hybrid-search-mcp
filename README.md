@@ -7,11 +7,11 @@
 
 > Most memory tools remember conversations. Most code-search tools index
 > code. **Memory Layer MCP does both — plus commits and docs — so Claude
-> Code and Codex can answer not just "where is this code?" but "why was
-> it built this way?"**
+> Code can answer not just "where is this code?" but "why was it built
+> this way?"**
 
-**One memory. Claude Code or Codex — doesn't matter.**
-Questions you ask in one agent become context the other agent sees tomorrow.
+**One memory for Claude Code, across sessions.**
+Questions you ask today become context tomorrow's session sees.
 Auto-save, auto-recall. Cross-language code search (tested heavily on
 Korean ↔ English codebases).
 
@@ -36,20 +36,20 @@ doc (9) — one query. Asked in Korean, found across an English codebase.*
 Day 1 (Claude Code): "portal-v3 인증 흐름이 어떻게 되지?"
                      → answers from code, saves Q&A to .hybrid-search/qa/
 
-Day 2 (Codex):       "portal 인증 어디서 처리해?"
+Day 2 (Claude Code): "portal 인증 어디서 처리해?"
                      → hybrid_search surfaces Day 1's exchange as a top hit
 ```
 
-The Day-2 turn didn't re-search the code fresh — yesterday's Claude Code
-answer came back as a search result inside Codex. Every answered query becomes a
-first-class search result for every future query, in either agent.
+The Day-2 turn didn't re-search the code fresh — yesterday's answer came
+back as a search result in a new session. Every answered query becomes a
+first-class search result for every future query.
 
 **Trade-offs you should know up-front** (we've measured them):
 - Automatic per-prompt pre-fetch is **off by default** (since 0.9). In real use only 7% of injected results were used (18/245), against 44% when the agent called `hybrid_search` itself (16/36) — and every injection costs ~400 ms, an embedding call and context. Turn it on with `[hooks] prefetch = true` if you want it.
 - Embedder = **OpenAI `text-embedding-3-small`** (API key required). **No local embedding backend — by choice, not neglect.** The first version ran local models; bulk-embedding tens of thousands of chunks pinned an M3 MacBook's fans for the entire run and made the machine unusable (CPU path was no better). A full reindex of a 2,000-file project via the API costs cents. If zero-API-key is a hard constraint, this tool isn't for you today; a `backend` config field is reserved and a local ONNX contribution is welcome.
-- **This is not "0-config", and we don't claim it.** Explicit prerequisites: macOS/Linux with **Python 3.11+** and **pipx or uv** already installed, plus an `OPENAI_API_KEY`. From there it's one install + `setup` (Claude) + `setup --codex` (Codex). A stock Mac without those prerequisites will fail at install — see Requirements above for the misleading pip error this produces.
+- **This is not "0-config", and we don't claim it.** Explicit prerequisites: macOS/Linux with **Python 3.11+** and **pipx or uv** already installed, plus an `OPENAI_API_KEY`. From there it's one install + `setup`. A stock Mac without those prerequisites will fail at install — see Requirements above for the misleading pip error this produces.
 
-**Who this is for:** 1인 개발자가 Claude Code를 주력으로 + 가끔 Codex도 쓰면서, 같은 코드베이스에서 반복 질문을 줄이고 싶은 사람. Korean + English 코드베이스에서 검증됨 (valuein_homepage 708-commit, 1,307 files).
+**Who this is for:** 1인 개발자가 Claude Code를 주력으로 쓰면서, 같은 코드베이스에서 반복 질문을 줄이고 싶은 사람. Korean + English 코드베이스에서 검증됨 (valuein_homepage 708-commit, 1,307 files).
 
 **v0.3.0 (2026-04-23): deterministic guarantees.** Four Claude Code hooks
 (PreToolUse, SessionStart, UserPromptSubmit, Stop) wire the memory layer
@@ -87,9 +87,10 @@ Two things make this stack different:
    dashboard — every turn persists via the Stop hook, and the next
    `hybrid_search` call finds it (or every prompt is enriched via the
    UserPromptSubmit hook, if you turn pre-fetch on).
-2. **One memory, two agents.** Claude Code and Codex hooks both read and
-   write the same `.hybrid-search/qa/` directory. Yesterday's Claude session
-   informs today's Codex session, and vice versa.
+2. **One memory across sessions.** Claude Code hooks read and write the
+   same `.hybrid-search/qa/` directory, so yesterday's session informs
+   today's. (Codex integration was removed in 0.9; transcripts from Codex
+   sessions already on disk are still indexed and searchable.)
 
 Your `.hybrid-search/qa/` directory is the log of every exchange, in plain
 markdown, grep-able and git-able.
@@ -119,14 +120,14 @@ Star counts verified via GitHub API on 2026-07-10. `⚠️` means "claim is
 partly true." We won't pretend everything is `✅` — several of these
 projects are excellent and far more popular than this one.
 
-| Project (⭐) | Conversations auto-captured | Code index | Git commits indexed | Codex + Claude Code | 한↔영 code search | No vector-DB signup |
+| Project (⭐) | Conversations auto-captured | Code index | Git commits indexed | Agents beyond Claude Code | 한↔영 code search | No vector-DB signup |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|
 | claude-mem (86.7k) | ✅ hooks | ❌ | ❌ | ✅ many | ❌ | ✅ |
 | agentmemory (24.9k) | ✅ hooks | ❌ | ❌ | ✅ many | ❌ | ✅ |
 | mem0 / OpenMemory (60k) | ⚠️ agent-decides | ❌ | ❌ | ⚠️ | ❌ | ⚠️ cloud-leaning |
 | claude-context (12.1k) | ❌ | ✅ hybrid | ❌ | ✅ | ❌ | ❌ Zilliz/Milvus required |
 | Serena (26.3k) | ❌ | ⚠️ LSP symbols | ❌ | ✅ | ❌ | ✅ |
-| **memory-layer-mcp** | ✅ hooks + per-turn index | ✅ hybrid BM25+vector | **✅** | ✅ transcript-level | **✅** | ✅ (embedding API key only) |
+| **memory-layer-mcp** | ✅ hooks + per-turn index | ✅ hybrid BM25+vector | **✅** | ⚠️ Claude Code only (existing Codex transcripts still indexed) | **✅** | ✅ (embedding API key only) |
 
 What this table says, plainly:
 
@@ -176,7 +177,7 @@ loop work. Everything below is local, plain-text, and opt-out.
 | Q&A logs (your query + answer excerpt + top results) | `<project>/.hybrid-search/qa/` | **on** |
 | Memory cards / facts | `<project>/.hybrid-search/memory/` | on |
 | Generated wiki pages | `<project>/.hybrid-search/wiki/` | on |
-| Indexed agent transcripts (Claude Code + Codex turns) | global index, from `index-conversations` / per-turn hooks | on when hooks installed |
+| Indexed agent transcripts (Claude Code turns, plus Codex transcripts already on disk) | global index, from `index-conversations` / per-turn hooks | on when hooks installed |
 
 **What leaves your machine:** chunk text (code, docs, qa logs, conversation
 turns) is sent to the **OpenAI embeddings API** for embedding — nothing
@@ -255,7 +256,6 @@ pipx install memory-layer-mcp                # PyPI name; the CLI is `hybrid-sea
 
 cd your-project/ && hybrid-search-mcp setup  # once per project (Claude Code)
 hybrid-search-mcp index .                    # first index — shows progress and time left
-hybrid-search-mcp setup --codex              # add this if you also use Codex
 ```
 
 Run `setup` in your own terminal the first time: it asks for the
@@ -287,7 +287,7 @@ default for a CLI tool like this.
 
 `setup` wires everything in one shot: MCP server registration, Claude Code
 hooks, the `/search` · `/maintain` skills, this project's memory hooks,
-Codex hooks, a `CLAUDE.md` routing block, and `.gitignore` entries.
+a `CLAUDE.md` routing block, and `.gitignore` entries.
 The routing block is rewritten on every reindex, so project-specific rules go
 in the `user-additions` sub-region inside it — updates never touch that, and a
 rule found anywhere else in the block is moved there rather than dropped.
@@ -389,29 +389,6 @@ This registers:
 - Route reminder hook (nudges Claude to check wiki before Grep/Glob when `.hybrid-search/wiki/index.md` exists)
 
 Restart Claude Code after setup.
-
-## Codex Integration (Optional)
-
-Codex can share the same project memory layer with Claude Code. One
-command inside a project:
-
-```bash
-hybrid-search-mcp setup --codex --cwd .
-```
-
-This writes the `.codex-plugin/plugin.json` manifest and project
-`.codex/hooks.json`, registers the MCP server and `[features].hooks` in
-**your user-level `~/.codex/config.toml`** (codex 0.145+ reads MCP
-config from there, not from the project), adds an `AGENTS.md` routing
-note, and runs a config/handler smoke test including a live
-`codex mcp list` probe. (`install-codex-hook` remains as a deprecated
-alias of the install step, without the smoke test.)
-
-The Codex path uses `UserPromptSubmit` for pre-answer memory injection
-(opt-in: `[hooks] prefetch = true`; otherwise it only records the prompt) and
-`Stop` for completed-turn persistence. `Stop` writes qa logs tagged
-`trigger: codex_stop_hook` and `client: codex`, so Claude Code and Codex can
-search each other's saved project memory after reindexing.
 
 ### Skills
 
@@ -731,21 +708,6 @@ Output capped at 800 chars per injection. Inspired by the
 [Graphify](https://github.com/safishamsi/graphify) pattern (71× fewer
 tokens reported in real sessions by combining SessionStart + PreToolUse).
 
-### Codex memory consultation — UserPromptSubmit + Stop hooks
-
-Codex hooks are installed separately from Claude Code hooks:
-
-```bash
-hybrid-search-mcp setup --codex --cwd your-project/
-```
-
-Codex project hooks live in `.codex/hooks.json`; MCP registration and the
-`hooks` feature flag live in your **user-level `~/.codex/config.toml`**
-(codex 0.145+ ignores project-level MCP config). Project-local Codex
-hooks only run after Codex trusts the project config layer, so use
-`hybrid-search-mcp status --cwd your-project/` and a smoke test before relying
-on a new install.
-
 The per-query reports measure a private corpus, so they are kept out of this
 repository; the runners in `benchmarks/` reproduce them on your own project.
 
@@ -925,7 +887,6 @@ injections were used, against 44% of the agent's own `hybrid_search` calls
 | `stale --cwd .` | Check stale wiki pages |
 | `viewer --cwd . [--open]` | Local memory dashboard (`.hybrid-search/viewer.html`) |
 | `install-hook --cwd .` | Install post-commit + post-merge + post-checkout hooks (queued, debounced reindex) + `.gitignore` entries |
-| `setup --codex --cwd .` | Codex: plugin manifest + hooks + user-level MCP config + smoke test |
 | `annotate-wiki --cwd .` | Inject god-nodes Top-N into wiki/index.md (idempotent) |
 | `god-nodes --cwd .` | Top-N authority chunks by call-graph in-degree |
 | `shortest-path <a> <b>` | Shortest call-graph path between two symbols |

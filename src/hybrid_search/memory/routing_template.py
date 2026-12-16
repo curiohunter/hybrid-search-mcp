@@ -1,4 +1,9 @@
-"""Versioned, idempotent routing-block writer for CLAUDE.md / AGENTS.md."""
+"""Versioned, idempotent routing-block writer for CLAUDE.md.
+
+AGENTS.md was written only by the Codex integration, which was removed
+(2026-12). Its legacy marker is still recognised so ``--force`` cleanup
+strips old blocks, but nothing writes AGENTS.md any more.
+"""
 
 from __future__ import annotations
 
@@ -116,10 +121,6 @@ class ApplyResult:
 
 def claude_block() -> RoutingBlock:
     return RoutingBlock(target="claude", body=ROUTING_BODY)
-
-
-def agents_block() -> RoutingBlock:
-    return RoutingBlock(target="agents", body=ROUTING_BODY)
 
 
 def _append_block(existing: str, rendered: str) -> str:

@@ -51,13 +51,6 @@ class TestClassify:
         mtype, _ = self._c(long_query)
         assert mtype != "decision"
 
-    def test_codex_review_turn(self) -> None:
-        mtype, verification = self._c(
-            "재검토 판정: Request changes — blocker 3건",
-            client="codex",
-        )
-        assert (mtype, verification) == ("review_finding", "inferred")
-
     def test_procedure_question(self) -> None:
         assert self._c("맥미니에서 어떻게 설치해?")[0] == "procedure"
         assert self._c("how to install this on a fresh mac")[0] == "procedure"

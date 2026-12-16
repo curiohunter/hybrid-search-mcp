@@ -12,7 +12,8 @@ Two frontmatter fields on every new qa record:
 
 - ``memory_type`` — what kind of thing this memory is:
   observation / decision / hypothesis / task_state / procedure /
-  review_finding
+  review_finding (no longer written: it came from the removed Codex
+  reviewer lane; kept so existing records still validate)
 - ``verification`` — how much to trust it:
   verified (backed by executed evidence) / accepted (user approved) /
   inferred (model reasoning, the conservative default) /
@@ -69,12 +70,6 @@ def _is_approval(q: str) -> bool:
         _AFFIRM_LEAD_RE.match(q) or _BARE_GO_RE.match(q) or _SELECTION_RE.match(q)
     )
 
-# Review-shaped turns from the Codex reviewer lane.
-_REVIEW_RE = re.compile(
-    r"리뷰|검증|평가|판정|blocker|request changes|lgtm|검토",
-    re.IGNORECASE,
-)
-
 # Completion claims in the answer — these become task_state records so a
 # later session asking "what's done?" retrieves state, not prose.
 _COMPLETION_RE = re.compile(
@@ -109,6 +104,8 @@ def classify(
     """(memory_type, verification) for a new qa record.
 
     Order matters: the earlier rules are the higher-precision ones.
+    ``client`` is accepted for call-site compatibility; no rule uses it
+    since the Codex reviewer lane was removed.
     """
     q = (query or "").strip()
     answer = (answer_excerpt or "").strip()
@@ -121,8 +118,6 @@ def classify(
     if trigger == "mcp_tool":
         # A search log: the record IS the retrieval observation.
         return "observation", "inferred"
-    if client == "codex" and (_REVIEW_RE.search(q) or _REVIEW_RE.search(answer[:400])):
-        return "review_finding", "inferred"
     if _is_approval(q):
         return "decision", "accepted"
     if _PROCEDURE_RE.search(q):

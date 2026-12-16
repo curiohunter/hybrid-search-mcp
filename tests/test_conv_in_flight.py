@@ -102,7 +102,7 @@ def test_collect_surfaces_unindexed_turn(tmp_path: Path) -> None:
     db = _open_db(config, repo)
     try:
         turns = conv_in_flight.collect_conv_in_flight(
-            repo, pid, db, claude_root=claude_root, codex_root=tmp_path / "none",
+            repo, pid, db, claude_root=claude_root,
         )
     finally:
         db.close()
@@ -126,7 +126,7 @@ def test_collect_dedups_indexed_turn(tmp_path: Path) -> None:
     db = _open_db(config, repo)
     try:
         turns = conv_in_flight.collect_conv_in_flight(
-            repo, pid, db, claude_root=claude_root, codex_root=tmp_path / "none",
+            repo, pid, db, claude_root=claude_root,
         )
     finally:
         db.close()
@@ -156,7 +156,7 @@ def test_collect_surfaces_only_the_new_tail(tmp_path: Path) -> None:
     db = _open_db(config, repo)
     try:
         turns = conv_in_flight.collect_conv_in_flight(
-            repo, pid, db, claude_root=claude_root, codex_root=tmp_path / "none",
+            repo, pid, db, claude_root=claude_root,
         )
     finally:
         db.close()
@@ -176,7 +176,7 @@ def test_score_returns_conv_turn_with_in_flight_meta(tmp_path: Path) -> None:
     db = _open_db(config, repo)
     try:
         turns = conv_in_flight.collect_conv_in_flight(
-            repo, pid, db, claude_root=claude_root, codex_root=tmp_path / "none",
+            repo, pid, db, claude_root=claude_root,
         )
     finally:
         db.close()
@@ -203,7 +203,7 @@ def test_collect_max_turns_zero_returns_empty(tmp_path: Path) -> None:
         # max_turns=0 must mean "none" — not fresh[-0:] (the whole list).
         turns = conv_in_flight.collect_conv_in_flight(
             repo, pid, db, max_turns=0,
-            claude_root=claude_root, codex_root=tmp_path / "none",
+            claude_root=claude_root,
         )
     finally:
         db.close()
@@ -221,7 +221,6 @@ def test_orchestrator_recall_surfaces_in_flight_turn(
     )
     # Opt the pytest-hermetic overlay back in by pointing roots at fixtures.
     monkeypatch.setenv("HYBRID_SEARCH_CLAUDE_ROOT", str(claude_root))
-    monkeypatch.setenv("HYBRID_SEARCH_CODEX_ROOT", str(tmp_path / "none"))
     orch = SearchOrchestrator(config=config, registry=registry, embedder=embedder)
     resp = orch.hybrid_search(
         query="이전에 환불 정책 어떻게 결정했지", cwd=str(repo), limit=10,
@@ -251,7 +250,6 @@ def test_in_flight_leads_but_indexed_conv_still_shows(
         _claude_turns(("환불 정책 방금 결정", "refund_policy 최종안")),
     )
     monkeypatch.setenv("HYBRID_SEARCH_CLAUDE_ROOT", str(claude_root))
-    monkeypatch.setenv("HYBRID_SEARCH_CODEX_ROOT", str(tmp_path / "none"))
     orch = SearchOrchestrator(config=config, registry=registry, embedder=embedder)
     resp = orch.hybrid_search(
         query="이전에 환불 정책 어떻게 결정했지", cwd=str(repo), limit=10,

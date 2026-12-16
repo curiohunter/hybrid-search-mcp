@@ -14,12 +14,21 @@ memory hit), so "is this helping?" can finally be measured.
 
 ### Upgrade impact — read before upgrading
 
+- **Codex integration removed.** The Codex hooks and plugin manifest,
+  `setup --codex`, `install-codex-hook`, `codex-hook` and `doctor --codex`
+  are gone, and `doctor`/`status`/`memory refresh` no longer check Codex
+  readiness. Transcripts from Codex sessions already on disk are still
+  indexed and searchable (`index-conversations --source codex|auto`), and
+  old qa records tagged `client: codex` still load. If you installed the
+  Codex hooks, delete the `hybrid-search` entries from your
+  `.codex/hooks.json` and `config.toml` (project `.codex/` and/or
+  `~/.codex/`) — they now point at a command that no longer exists.
 - **Per-prompt pre-fetch injection is off by default.** In real use
   (2026-10-03 to 10-26) 7% of injections were used (18/245), against 44%
   of the agent's own `hybrid_search` calls (16/36); every injection still
   cost ~400 ms, an embedding call and context. Turn it back on with
   `[hooks] prefetch = true` in `~/.hybrid-search/config.toml` or
-  `HYBRID_SEARCH_PREFETCH=1`. Applies to the Claude Code and Codex hooks.
+  `HYBRID_SEARCH_PREFETCH=1`. Applies to the Claude Code hooks.
   Measurement note: the selfeval pre-fetch lane, and the replay questions it
   harvested, stop accumulating from this release — compare the tool lane
   across this date with that in mind.
@@ -51,13 +60,13 @@ memory hit), so "is this helping?" can finally be measured.
   with no `## Answer excerpt` are deleted from the index once
   (`index_meta.memory_gate = 1`). This only deletes: no embedding calls, cost 0.
   The qa files on disk are untouched.
-- **MCP-only hosts lose their memory.** Claude Code and Codex write answer
-  records from their Stop hooks, so nothing changes there. A client that uses
-  only the MCP server with no Stop hook installed only ever produced answerless
-  records. After this upgrade it has no searchable memory. On Claude Code or
-  Codex, make sure the hooks are installed (`hybrid-search-mcp setup`,
-  `install-codex-hook`); other MCP clients have no Stop hook to install, so
-  they keep code/commit search but lose Q&A memory.
+- **MCP-only hosts lose their memory.** Claude Code writes answer records
+  from its Stop hook, so nothing changes there. A client that uses only the
+  MCP server with no Stop hook installed only ever produced answerless
+  records. After this upgrade it has no searchable memory. On Claude Code,
+  make sure the hooks are installed (`hybrid-search-mcp setup`); other MCP
+  clients (now including Codex) have no Stop hook to install, so they keep
+  code/commit search but lose Q&A memory.
 - **Commit-aware revalidation is effectively inactive for now.** Its anchors
   were written only on the records that are now withheld (on the measured
   project: 290 anchored records, all answerless; 0 of 1,599 answer records

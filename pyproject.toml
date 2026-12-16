@@ -9,7 +9,7 @@ readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.11"
 authors = [{ name = "curiohunter" }]
-keywords = ["mcp", "claude-code", "memory", "hybrid-search", "bm25", "vector-search", "codex"]
+keywords = ["mcp", "claude-code", "memory", "hybrid-search", "bm25", "vector-search"]
 dependencies = [
     "mcp[cli]>=1.0,<2",
     "tantivy>=0.22",
