@@ -385,6 +385,72 @@ def _missing_key_help(exc: MissingAPIKeyError) -> str:
     )
 
 
+_HOOK_DIFF_FILE_ENV = "HYBRID_SEARCH_CHANGED_STATUS_FILE"
+
+
+def _hook_status_text() -> str | None:
+    """The queued ``--name-status`` lines a git hook handed over, if any.
+
+    v3 hooks pass a file path (a batch can outgrow ARG_MAX); hooks still on
+    v2 pass the text itself. ``FULL`` markers are queue bookkeeping, not
+    status lines. An empty or unreadable file means "no hook diff".
+    """
+    path = os.environ.get(_HOOK_DIFF_FILE_ENV, "").strip()
+    if path:
+        try:
+            raw = Path(path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+        return "\n".join(l for l in raw.splitlines() if l.strip() != "FULL")
+    return os.environ.get(_HOOK_DIFF_ENV)
+
+
+def _exists_exactly(root: Path, rel: str) -> bool:
+    """Exists, with this exact spelling in every path component.
+
+    Case: ``Path("Foo.py").exists()`` is true after ``git mv Foo.py foo.py``
+    on a case-insensitive disk (APFS, NTFS); trusting it would keep the old
+    record forever. Same for a renamed directory.
+
+    Unicode: git on macOS reports paths in NFC, while a file written by an
+    older tool or unpacked from a zip can sit on disk in NFD. Both sides are
+    compared in NFC, or a Korean file that is plainly there would be judged
+    gone and deleted from the index.
+    """
+    import unicodedata
+
+    def nfc(name: str) -> str:
+        return unicodedata.normalize("NFC", name)
+
+    if not (root / rel).exists():
+        return False
+    current = root
+    for part in Path(rel).parts:
+        try:
+            names = {nfc(n) for n in os.listdir(current)}
+        except OSError:
+            return True  # cannot tell; exists() already said yes
+        if nfc(part) not in names:
+            return False
+        current = current / part
+    return True
+
+
+def _settle_against_disk(diff, root: Path) -> tuple[list[str], list[str]]:
+    """Split every path a hook diff touched into (present, gone) on disk now.
+
+    The hook queue concatenates the diffs of several commits, so one path
+    can be both added and deleted in the same batch (or deleted, then
+    restored). Its status lines disagree; the disk does not. A path that
+    exists is re-read, one that does not is dropped. For a single commit
+    this gives the same answer as the status letters.
+    """
+    touched = dict.fromkeys(diff.added + diff.modified + diff.deleted)
+    present = [p for p in touched if _exists_exactly(root, p)]
+    gone = [p for p in touched if p not in present]
+    return present, gone
+
+
 def _reindex_locked(
     args: argparse.Namespace,
     config: Config,
@@ -400,14 +466,15 @@ def _reindex_locked(
     deleted_paths: list[str] | None = None
 
     if getattr(args, "git_delta", False) and not args.force:
-        env_status = os.environ.get(_HOOK_DIFF_ENV)
+        env_status = _hook_status_text()
         if env_status is not None:
             # M3: hook-provided diff (synchronously captured at commit moment).
             # Avoids subprocess re-invocation and a race where a second commit
             # between hook fire and deferred reindex would move HEAD~1.
             diff = parse_git_diff_name_status(env_status)
-            changed_paths = list(dict.fromkeys(diff.added + diff.modified))
-            deleted_paths = list(dict.fromkeys(diff.deleted))
+            changed_paths, deleted_paths = _settle_against_disk(
+                diff, Path(project_path)
+            )
             if not changed_paths and not deleted_paths:
                 print("Hook diff: no changed files, skipping reindex.")
                 return
@@ -526,15 +593,14 @@ def _reindex_locked(
     # Auto-patch CLAUDE.md with search instructions (once per project)
     _ensure_claude_md(project_path)
 
-    # Auto-install post-commit + post-checkout hooks (once per project; respects core.hooksPath)
+    # Auto-install or upgrade the git hooks (respects core.hooksPath). Judged
+    # on the *version* marker: checking only that our CLI is mentioned left
+    # every older install in place forever — the v3 queue never reached a
+    # repository that already had v2 hooks.
     hooks_dir = _git_hooks_dir(Path(project_path))
-    commit_ok = (hooks_dir / "post-commit").exists() and \
-        "hybrid_search.cli" in (hooks_dir / "post-commit").read_text()
-    checkout_ok = (hooks_dir / "post-checkout").exists() and \
-        "hybrid_search.cli" in (hooks_dir / "post-checkout").read_text()
-    merge_ok = (hooks_dir / "post-merge").exists() and \
-        "hybrid_search.cli" in (hooks_dir / "post-merge").read_text()
-    if not (commit_ok and checkout_ok and merge_ok):
+    if not all(
+        _hook_state(hooks_dir / name) == "current" for name in _GIT_HOOK_NAMES
+    ):
         import argparse as _ap
         _hook_args = _ap.Namespace(cwd=project_path)
         cmd_install_hook(_hook_args)
@@ -1752,14 +1818,15 @@ def _check_project_status(project_path: Path) -> None:
 
     # post-commit + post-checkout hooks (respect core.hooksPath — Husky compat)
     hooks_dir = _git_hooks_dir(project_path)
-    for hook_name in ("post-commit", "post-checkout", "post-merge"):
-        hook_path = hooks_dir / hook_name
-        hook_ok = hook_path.exists() and _HOOK_IDENTITY_MARKER in hook_path.read_text()
+    for hook_name in _GIT_HOOK_NAMES:
+        state = _hook_state(hooks_dir / hook_name)
         label = f"{hook_name} hook:"
-        print(
-            f"  {_status_mark(hook_ok)} {label:<30s}"
-            f"{'installed' if hook_ok else 'MISSING'}"
-        )
+        shown = {
+            "current": "installed",
+            "outdated": "OUTDATED — run install-hook (or any reindex)",
+            "missing": "MISSING",
+        }[state]
+        print(f"  {_status_mark(state == 'current')} {label:<30s}{shown}")
 
     # .gitignore
     gi_path = project_path / ".gitignore"
@@ -5690,8 +5757,29 @@ _HOOK_IDENTITY_MARKER = "hybrid_search.cli"
 # marker, reported "already-installed", and left stale scripts in place
 # forever — the worktree guard added in v2 would never have reached any
 # repository that already had hooks.
-_HOOK_VERSION = "v2"
+_HOOK_VERSION = "v3"
 _HOOK_VERSION_MARKER = f"hybrid-search-mcp:hook {_HOOK_VERSION}"
+
+_GIT_HOOK_NAMES = ("post-commit", "post-checkout", "post-merge")
+
+
+def _hook_state(hook_path: Path) -> str:
+    """``current`` / ``outdated`` (ours, older version) / ``missing``."""
+    try:
+        text = hook_path.read_text()
+    except OSError:
+        return "missing"
+    if _HOOK_VERSION_MARKER in text:
+        return "current"
+    if _HOOK_IDENTITY_MARKER in text:
+        return "outdated"
+    return "missing"
+
+
+# Seconds the reindex worker waits before its first pass, so a burst of
+# commits / merges / checkouts lands in one pass instead of one each.
+# HYBRID_SEARCH_REINDEX_DEBOUNCE overrides it at hook run time.
+_REINDEX_DEBOUNCE_SECONDS = 30
 
 # Shared preamble for every git hook we install. Defined once so the
 # three scripts cannot drift apart on the question of which
@@ -5711,53 +5799,144 @@ PROJECT_DIR="$(git rev-parse --show-toplevel)"
 """
 
 
+# The reindex worker every git hook hands off to. A plain string, not an
+# f-string — the shell braces stay literal; ``__PY__`` / ``__DEBOUNCE__`` /
+# ``__STALE_MIN__`` / ``__RECORD__`` are filled in by ``_reindex_worker_block``.
+#
+# Before v3 each hook started its own background reindex and a held lock
+# meant "skip": a merge burst (hundreds of merges a week in one project)
+# still started a fresh full pass the moment the previous one ended, and a
+# trigger that arrived mid-pass was simply lost. Now a trigger only appends
+# to ``.reindex.pending``; one worker waits out the debounce, drains the
+# file pass by pass at background priority, and re-checks it after
+# releasing the lock so a trigger landing in that gap is not dropped.
+#
+# Failure handling, each from a review of the first draft:
+# - The lock is created with ``ln`` from a file already holding the PID,
+#   so no reader ever sees an empty lock (noclobber left an empty window).
+# - A lock untouched for __STALE_MIN__ minutes is stale even if its PID is
+#   alive: after a reboot the PID can belong to someone else, and the queue
+#   would only ever grow. Each pass touches the lock.
+# - A failed pass (writer lock held by a manual ``index``, provider down)
+#   re-queues FULL and stops; the next trigger retries. A batch left by a
+#   worker that died mid-pass is absorbed the same way. FULL is a hash-
+#   compared full scan, so it covers every diff it replaces.
+# - The lock is touched and removed only by its owner, so a worker that
+#   lost a race (or outlived the stale window) cannot free someone else's.
+# - Needs hard links in .hybrid-search/ (``ln``); on a filesystem without
+#   them (exFAT, some network mounts) the worker never takes the lock.
+# - The diff travels as a file path, not an env value: a batch of large
+#   commits can exceed ARG_MAX and the exec would fail silently.
+# - No trailing ``exit``: a section another tool appended after ours runs.
+_REINDEX_WORKER = r"""
+HS_DIR="$PROJECT_DIR/.hybrid-search"
+LOCK_FILE="$HS_DIR/.reindex.lock"
+PENDING="$HS_DIR/.reindex.pending"
+mkdir -p "$HS_DIR"
+__RECORD__
+if [ -s "$LOCK_FILE" ] && [ -n "$(find "$LOCK_FILE" -mmin -__STALE_MIN__ 2>/dev/null)" ] \
+   && kill -0 "$(cat "$LOCK_FILE" 2>/dev/null)" 2>/dev/null; then
+  :  # a live worker drains .reindex.pending before it lets go of the lock
+else
+nohup bash -c '
+  L="$1"; P="$2"; PY="$3"; DIR="$4"; B="$2.batch"
+  live() {
+    [ -s "$L" ] && [ -n "$(find "$L" -mmin -__STALE_MIN__ 2>/dev/null)" ] \
+      && kill -0 "$(cat "$L" 2>/dev/null)" 2>/dev/null
+  }
+  take() { echo $$ > "$L.$$" && ln "$L.$$" "$L" 2>/dev/null; r=$?; rm -f "$L.$$"; return $r; }
+  if ! take; then
+    live && exit 0
+    rm -f "$L"  # stale; if two workers race here, the index writer lock
+    take || exit 0  # serialises them and the loser re-queues FULL
+  fi
+  if [ -e "$B" ]; then echo FULL >> "$P"; rm -f "$B"; fi
+  RUN="nice -n 10"
+  command -v taskpolicy >/dev/null 2>&1 && RUN="taskpolicy -b nice -n 10"
+  sleep "${HYBRID_SEARCH_REINDEX_DEBOUNCE:-__DEBOUNCE__}"
+  mine() { [ "$(cat "$L" 2>/dev/null)" = "$$" ]; }
+  release() { mine && rm -f "$L"; }
+  while :; do
+    while [ -s "$P" ]; do
+      mine && touch "$L"
+      mv -f "$P" "$B"
+      MODE="--git-delta"
+      grep -qx FULL "$B" && MODE=""
+      HYBRID_SEARCH_CHANGED_STATUS_FILE="${MODE:+$B}" \
+        $RUN "$PY" -m hybrid_search.cli reindex $MODE --wiki-scope affected --cwd "$DIR"
+      RC=$?
+      rm -f "$B"
+      if [ "$RC" -ne 0 ]; then echo FULL >> "$P"; release; exit 0; fi
+    done
+    release
+    [ -s "$P" ] || break
+    take || break
+  done
+' _ "$LOCK_FILE" "$PENDING" "__PY__" "$PROJECT_DIR" >/dev/null 2>&1 &
+fi
+"""
+
+# What a hook appends to ``.reindex.pending``: a commit's own diff (exact,
+# captured synchronously) or ``FULL`` for events with no single diff —
+# merges, pulls, branch switches. One ``FULL`` in a batch makes the whole
+# pass a hash-compared full scan, which also covers every diff beside it.
+_RECORD_FULL = 'echo FULL >> "$PENDING"'
+_RECORD_COMMIT_DIFF = (
+    'if [ -n "$HOOK_DIFF" ]; then\n'
+    '  printf \'%s\\n\' "$HOOK_DIFF" >> "$PENDING"\n'
+    "else\n"
+    '  echo FULL >> "$PENDING"  # initial commit: no HEAD~1 to diff against\n'
+    "fi"
+)
+
+
+# A lock this many minutes untouched is stale whatever its PID says.
+_REINDEX_LOCK_STALE_MINUTES = 360
+
+
+def _reindex_worker_block(venv_python: Path, record: str) -> str:
+    """The shared enqueue-and-drain tail of every hook script."""
+    return (
+        _REINDEX_WORKER.replace("__RECORD__", record)
+        .replace("__PY__", str(venv_python))
+        .replace("__DEBOUNCE__", str(_REINDEX_DEBOUNCE_SECONDS))
+        .replace("__STALE_MIN__", str(_REINDEX_LOCK_STALE_MINUTES))
+    )
+
+
 def _build_post_commit_script(venv_python: Path) -> str:
-    """Build the post-commit hook body (delta reindex + gap detection).
+    """Build the post-commit hook body (gap detection + queued delta reindex).
 
     M3: captures ``git diff --name-status HEAD~1 HEAD`` synchronously at the
-    commit moment and exports it via ``HYBRID_SEARCH_CHANGED_STATUS`` so the
-    deferred background reindex sees the diff for *this* commit, not
-    whatever HEAD~1 has become by the time nohup runs. Env is inherited by
-    the ``nohup bash -c`` child.
+    commit moment, so the queued pass sees the diff for *this* commit, not
+    whatever HEAD~1 has become by the time the worker runs. Diffs of several
+    commits accumulate in one batch; ``_reindex_locked`` re-judges each path
+    against the disk, so a file added in one and deleted in the next is
+    treated as what it is now.
 
-    Initial commit: ``git rev-parse HEAD~1`` fails, env stays unset, and
-    ``cmd_reindex --git-delta`` falls back to its internal full-scan path.
+    No ``--synthesize`` since v3: it wrote synthesis context files for every
+    stale module on every commit, whether or not anyone ran synthesis.
+    ``_mark_stale_wikis`` still flags ``needs_synthesis`` on each reindex;
+    `maintain` prepares and runs synthesis on demand.
     """
     return f"""#!/bin/bash
 # hybrid-search-mcp:hook {_HOOK_VERSION} — post-commit
-# auto delta-reindex on commit (background, non-blocking)
+# queue a delta reindex on commit (background, debounced, coalesced)
 {_WORKTREE_GUARD}
 mkdir -p "$PROJECT_DIR/.hybrid-search"
-
-# M3: capture diff synchronously so deferred reindex sees THIS commit's diff,
-# not a stale HEAD~1..HEAD recomputed later after a rapid follow-up commit.
+HOOK_DIFF=""
 if git rev-parse HEAD~1 >/dev/null 2>&1; then
-  HOOK_DIFF="$(git diff --name-status HEAD~1 HEAD 2>/dev/null)"
+  # quotePath off: otherwise a non-ASCII path (한글.md) arrives as an
+  # octal-escaped, quoted string that matches no file and is dropped.
+  HOOK_DIFF="$(git -c core.quotePath=false diff --name-status HEAD~1 HEAD 2>/dev/null)"
   if [ -z "$HOOK_DIFF" ]; then
     exit 0  # no-op commit (e.g., amend with no changes) — nothing to reindex
   fi
-  export HYBRID_SEARCH_CHANGED_STATUS="$HOOK_DIFF"
 fi
-# Initial commit: env stays unset → cmd_reindex falls back internally.
 
-# 1. Gap detection — always runs, no lock, cheap
+# Gap detection — always runs, no lock, cheap
 "{venv_python}" -m hybrid_search.cli detect-wiki-gaps --git-delta --quiet --cwd "$PROJECT_DIR" || true
-
-# 2. Reindex — locked to prevent concurrent runs
-LOCK_FILE="$PROJECT_DIR/.hybrid-search/.reindex.lock"
-if [ -f "$LOCK_FILE" ]; then
-  LOCK_PID=$(cat "$LOCK_FILE" 2>/dev/null)
-  if kill -0 "$LOCK_PID" 2>/dev/null; then
-    exit 0  # another reindex is running, skip
-  fi
-  rm -f "$LOCK_FILE"  # stale lock
-fi
-nohup bash -c '
-  echo $$ > "'"$LOCK_FILE"'"
-  "{venv_python}" -m hybrid_search.cli reindex --git-delta --wiki-scope affected --synthesize --cwd "'"$PROJECT_DIR"'" || true
-  rm -f "'"$LOCK_FILE"'"
-' > /dev/null 2>&1 &
-"""
+{_reindex_worker_block(venv_python, _RECORD_COMMIT_DIFF)}"""
 
 
 def _build_post_merge_script(venv_python: Path) -> str:
@@ -5766,35 +5945,18 @@ def _build_post_merge_script(venv_python: Path) -> str:
     Git does not run ``post-commit`` for a merge commit — ``post-merge`` is
     its counterpart, and ``git pull`` (fetch + merge) fires it too. Without
     this hook the two events that actually move a branch forward, merging a
-    feature and pulling a collaborator's work, left the index untouched:
-    files changed on disk and nothing said so. A later ``--git-delta`` run
-    only covers *its own* commit, so the merged files were never picked up.
+    feature and pulling a collaborator's work, left the index untouched.
 
-    A full scan rather than a diff: a merge can move any number of files,
-    and unchanged ones cost nothing to skip (the scanner compares hashes).
+    Queues a full scan rather than a diff: a merge can move any number of
+    files, and unchanged ones cost nothing to skip (the scanner compares
+    hashes).
     """
     return f"""#!/bin/bash
 # hybrid-search-mcp:hook {_HOOK_VERSION} — post-merge
-# reindex after merge / pull (background)
+# queue a reindex after merge / pull (background, debounced, coalesced)
 {_WORKTREE_GUARD}
 [ -d "$PROJECT_DIR/.hybrid-search" ] || exit 0
-
-LOCK_FILE="$PROJECT_DIR/.hybrid-search/.reindex.lock"
-if [ -f "$LOCK_FILE" ]; then
-  LOCK_PID=$(cat "$LOCK_FILE" 2>/dev/null)
-  if kill -0 "$LOCK_PID" 2>/dev/null; then
-    exit 0
-  fi
-  rm -f "$LOCK_FILE"
-fi
-nohup bash -c '
-  echo $$ > "'"$LOCK_FILE"'"
-  "'"{venv_python}"'" -m hybrid_search.cli reindex \
-    --wiki-scope affected --cwd "'"$PROJECT_DIR"'" || true
-  rm -f "'"$LOCK_FILE"'"
-' >/dev/null 2>&1 &
-exit 0
-"""
+{_reindex_worker_block(venv_python, _RECORD_FULL)}"""
 
 
 def _build_post_checkout_script(venv_python: Path) -> str:
@@ -5805,13 +5967,13 @@ def _build_post_checkout_script(venv_python: Path) -> str:
     - ``.hybrid-search/`` must already exist — no auto-bootstrap on untracked
       projects
 
-    Uses filesystem-delta reindex (not ``--git-delta``) because ``HEAD~1..HEAD``
-    is not a meaningful reference post-switch — we want "HEAD vs last indexed
-    state", which the hash/mtime prefilter already provides.
+    Queues a full scan (not ``--git-delta``): ``HEAD~1..HEAD`` is not a
+    meaningful reference post-switch — we want "HEAD vs last indexed state",
+    which the hash/mtime prefilter already provides.
     """
     return f"""#!/bin/bash
 # hybrid-search-mcp:hook {_HOOK_VERSION} — post-checkout
-# auto delta-reindex on branch switch (background)
+# queue a reindex on branch switch (background, debounced, coalesced)
 
 # Args: $1=prev_head, $2=new_head, $3=flag (1=branch switch, 0=file checkout)
 [ "$3" = "1" ] || exit 0
@@ -5820,22 +5982,7 @@ def _build_post_checkout_script(venv_python: Path) -> str:
 
 # Skip when hybrid-search isn't initialized here (no auto-bootstrap)
 [ -d "$PROJECT_DIR/.hybrid-search" ] || exit 0
-
-# Shared lock with post-commit — only one reindex at a time
-LOCK_FILE="$PROJECT_DIR/.hybrid-search/.reindex.lock"
-if [ -f "$LOCK_FILE" ]; then
-  LOCK_PID=$(cat "$LOCK_FILE" 2>/dev/null)
-  if kill -0 "$LOCK_PID" 2>/dev/null; then
-    exit 0
-  fi
-  rm -f "$LOCK_FILE"
-fi
-nohup bash -c '
-  echo $$ > "'"$LOCK_FILE"'"
-  "{venv_python}" -m hybrid_search.cli reindex --wiki-scope affected --cwd "'"$PROJECT_DIR"'" || true
-  rm -f "'"$LOCK_FILE"'"
-' > /dev/null 2>&1 &
-"""
+{_reindex_worker_block(venv_python, _RECORD_FULL)}"""
 
 
 _SECTION_HEADER_RE = re.compile(r"^#\s*---\s*(?P<title>.*?)\s*---\s*$")
@@ -6006,8 +6153,8 @@ def cmd_install_hook(args: argparse.Namespace) -> None:
     print(f"post-checkout: {checkout_status}  ({hooks_dir / 'post-checkout'})")
     print(f"post-merge:    {merge_status}  ({hooks_dir / 'post-merge'})")
     print(
-        "Hooks will auto-reindex on commit AND branch switch "
-        "(background, non-blocking, shared lock)."
+        "Commits, merges and branch switches queue a reindex; one background "
+        f"worker waits {_REINDEX_DEBOUNCE_SECONDS}s and drains the queue at low priority."
     )
 
     # Ensure .hybrid-search/ artifacts are git-ignored (per-machine wiki policy).
@@ -6029,6 +6176,7 @@ def _ensure_gitignore_entries(project_root: Path) -> None:
         ".hybrid-search/wiki-gaps.*",
         ".hybrid-search/coverage.json",
         ".hybrid-search/.reindex.lock",
+        ".hybrid-search/.reindex.pending*",
         ".hybrid-search/.gaps-shown",
         ".hybrid-search/needs_synthesis",
         ".hybrid-search/qa/",

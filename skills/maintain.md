@@ -9,9 +9,9 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent
 검색과 분리된 유지보수 스킬. delta reindex + synthesis 자동화 + wiki gaps를 한 번에 처리한다.
 인덱스 자체가 깨졌거나 불일치가 의심되면 `/rebuild-index`를 대신 사용할 것.
 
-**핵심 원칙**: post-commit hook이 `reindex --synthesize`를 자동 실행하므로
-`_synthesis_input/*.md`는 이미 쌓여있을 수 있다. 이 스킬은 거기서부터 이어받아
-**LLM synthesis → finalize**까지 자동으로 돌린다.
+**핵심 원칙**: git 훅(v3)은 재인덱싱만 줄 세워 돌리고 synthesis 입력은 만들지 않는다.
+stale 표시(`needs_synthesis`)만 쌓이므로, 이 스킬의 Step 2가 `reindex --synthesize`로
+`_synthesis_input/*.md`를 만들고 **LLM synthesis → finalize**까지 이어서 돌린다.
 
 **needs_synthesis flag 관리**: 이 스킬이 Step 2 → Step 4를 완료하면
 `.hybrid-search/needs_synthesis` flag가 자동으로 사라진다. Step 2의 reindex는

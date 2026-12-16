@@ -72,6 +72,7 @@ def test_codex_hook_session_start_skips_clear_source(tmp_path: Path) -> None:
 
 
 def test_codex_hook_user_prompt_submit_injects_context(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("HYBRID_SEARCH_PREFETCH", "1")
     _mark_project(tmp_path)
     def fake_context(project_root: Path, prompt: str, *, record_prefetch: bool = False) -> str:
         assert project_root == tmp_path.resolve()

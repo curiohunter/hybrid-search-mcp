@@ -222,6 +222,41 @@ class RouterConfig:
 
 
 @dataclass(frozen=True)
+class HooksConfig:
+    """What the editor hooks do without being asked.
+
+    ``prefetch``: search on every exploratory prompt and inject the hits
+    before the agent sees the turn. Off by default since 2026-12-16 —
+    in real use (valuein, 10/3~10/26) 7% of injections were used (18/245)
+    against 44% when the agent called the tool itself (16/36), and every
+    injection costs context and an embedding call. Turn it back on with
+    ``[hooks] prefetch = true`` or ``HYBRID_SEARCH_PREFETCH=1``.
+    """
+    prefetch: bool = False
+
+
+_TRUTHY = {"1", "true", "yes", "on"}
+_FALSY = {"0", "false", "no", "off"}
+
+
+def _env_flag(name: str) -> bool | None:
+    """``True``/``False`` when the env var is set to a recognised value."""
+    raw = os.environ.get(name, "").strip().lower()
+    if raw in _TRUTHY:
+        return True
+    if raw in _FALSY:
+        return False
+    return None
+
+
+def _toml_flag(value: object) -> bool:
+    """A TOML boolean, tolerating the quoted form (``"false"`` is not true)."""
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in _TRUTHY
+
+
+@dataclass(frozen=True)
 class Config:
     data_dir: Path = DEFAULT_DATA_DIR
     log_level: str = "info"
@@ -231,6 +266,7 @@ class Config:
     wiki: WikiConfig = field(default_factory=WikiConfig)
     memory: MemoryConfig = field(default_factory=MemoryConfig)
     router: RouterConfig = field(default_factory=RouterConfig)
+    hooks: HooksConfig = field(default_factory=HooksConfig)
     projects: tuple[ProjectEntry, ...] = ()
 
     @property
@@ -382,6 +418,16 @@ def load_config(config_path: Path | None = None) -> Config:
         )
     )
 
+    hooks_raw = raw.get("hooks", {})
+    env_prefetch = _env_flag("HYBRID_SEARCH_PREFETCH")
+    hooks = HooksConfig(
+        prefetch=(
+            env_prefetch
+            if env_prefetch is not None
+            else _toml_flag(hooks_raw.get("prefetch", False))
+        ),
+    )
+
     projects = tuple(
         ProjectEntry(name=p["name"], path=p["path"])
         for p in raw.get("projects", [])
@@ -397,6 +443,7 @@ def load_config(config_path: Path | None = None) -> Config:
         wiki=wiki,
         memory=memory,
         router=router,
+        hooks=hooks,
         projects=projects,
     )
 
@@ -485,9 +532,17 @@ weak_score = 0.014864
 # `recalibrate` derives it from a representative query battery.
 cosine_anchor = 0.0
 
+[hooks]
+# prefetch: search on every exploratory prompt and inject the hits into the
+# turn. Off by default — the agent calling `hybrid_search` itself is used far
+# more often than unasked injection. HYBRID_SEARCH_PREFETCH=1 overrides.
+prefetch = false
+
 # [[projects]]
 # name = "my-project"
 # path = "/path/to/project"
 """
     config_path.write_text(default_toml)
-    return Config()
+    return Config(
+        hooks=HooksConfig(prefetch=_env_flag("HYBRID_SEARCH_PREFETCH") is True)
+    )

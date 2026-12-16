@@ -442,6 +442,11 @@ class TestExploratoryClassifier:
 class TestUserPromptSubmitHook:
     """G2 coverage — pre-fetch hybrid_search on exploratory prompts."""
 
+    @pytest.fixture(autouse=True)
+    def _prefetch_on(self, monkeypatch):
+        # pre-fetch is off by default since v3; these tests cover it when on
+        monkeypatch.setenv("HYBRID_SEARCH_PREFETCH", "1")
+
     def test_injects_context_on_exploratory_prompt(
         self, project_root: Path, monkeypatch
     ) -> None:
@@ -997,6 +1002,11 @@ class TestReindexContentionGuard:
     """Pre-fetch skips while a hook-triggered reindex holds the lock —
     racing it risks the 10s hook timeout AND serves an index that lacks
     the new commits (2026-09-01 post-merge field check)."""
+
+    @pytest.fixture(autouse=True)
+    def _prefetch_on(self, monkeypatch):
+        # pre-fetch is off by default since v3; these tests cover it when on
+        monkeypatch.setenv("HYBRID_SEARCH_PREFETCH", "1")
 
     def _event(self, root):
         return {

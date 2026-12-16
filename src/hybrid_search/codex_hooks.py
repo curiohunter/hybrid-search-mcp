@@ -103,6 +103,8 @@ def _handle_user_prompt_submit(event: dict[str, Any]) -> dict[str, Any]:
 
     if not hook_runtime.classify_prompt_for_memory(prompt):
         return codex_noop_response()
+    if not hook_runtime.prefetch_enabled():
+        return codex_noop_response()
 
     ctx = hook_runtime.build_user_prompt_context(root, prompt, record_prefetch=False)
     if not ctx:

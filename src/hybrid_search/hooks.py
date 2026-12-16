@@ -546,6 +546,9 @@ def _reindex_in_progress(root: Path) -> bool:
     an index that doesn't have the new commits yet — misleading either
     way (2026-09-01 field check: post-merge session's genesis question).
     Skipping is the graceful degradation: one prompt goes unenriched.
+    Since hooks v3 the lock is also held through the worker's debounce
+    (30 s) and every queued pass, so the skip window after a commit is at
+    least that long — only relevant when pre-fetch is turned on.
     Manual `index --force` holds a different lock (the index-dir writer
     lock) and usually has an attending session — out of scope here.
     """
@@ -592,6 +595,11 @@ def _handle_user_prompt_submit(event: dict) -> dict | None:
     """
     prompt = (event.get("prompt") or "").strip()
     if not _is_exploratory_prompt(prompt):
+        return None
+
+    from hybrid_search.memory import hook_runtime
+
+    if not hook_runtime.prefetch_enabled():
         return None
 
     root = _resolve_project_root(event)
