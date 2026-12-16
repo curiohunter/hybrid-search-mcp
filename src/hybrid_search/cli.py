@@ -686,7 +686,11 @@ def _run_commit_indexing(
                 + (f", -{result.commits_removed} pruned" if result.commits_removed else "")
             )
     except Exception as exc:  # never block reindex on history indexing
-        logger.debug("commit indexing skipped: %s", exc)
+        # Not debug: a silent failure here stopped one project's commit
+        # history for a day with no trace anywhere (2026-12-16). Delta runs
+        # resume by hash, so saying so is all the recovery this needs.
+        logger.warning("commit indexing failed: %s", exc, exc_info=True)
+        print(f"Commit indexing failed: {exc}", file=sys.stderr)
 
 
 def _run_memory_integrity(
@@ -3786,6 +3790,31 @@ def cmd_install_memory_hook(args: argparse.Namespace) -> None:
     print("  Restart any running Claude Code sessions to pick up the change.")
 
 
+def cmd_qa_titles(args: argparse.Namespace) -> None:
+    """Give old decision records the title new ones get at save time.
+
+    Reads each session transcript once, streaming. Re-run is a no-op:
+    titled records are skipped. Run ``reindex`` afterwards so the changed
+    records are re-embedded.
+    """
+    from hybrid_search.memory import decision_title
+
+    root = _resolve_qa_root(args)
+    if root is None:
+        sys.exit(1)
+    stats = decision_title.backfill(root, dry_run=args.dry_run)
+    verb = "would title" if args.dry_run else "titled"
+    print(
+        f"{verb} {stats['titled']}/{stats['pending']} decision record(s) "
+        f"({stats['with_proposal']} with the proposal, "
+        f"{stats['no_transcript']} without a transcript)"
+    )
+    for query, title in stats["samples"]:
+        print(f"  {query[:30]!r} → {title[:100]}")
+    if stats["titled"] and not args.dry_run:
+        print("run `reindex` so the titled records are re-embedded")
+
+
 def cmd_qa_reflect(args: argparse.Namespace) -> None:
     """WS3 Reflector — prepare consolidation contexts / finalize agent output.
 
@@ -6268,6 +6297,14 @@ def main() -> None:
         help="Validate _reflection_output/ against the manifest and install notes",
     )
 
+    p_qa_titles = sub.add_parser(
+        "qa-titles",
+        help="Title old decision records (what was decided, on what proposal)",
+    )
+    p_qa_titles.add_argument("--cwd", default=".", help="Project directory (auto-detect)")
+    p_qa_titles.add_argument("--project", help="Project name (overrides --cwd)")
+    p_qa_titles.add_argument("--dry-run", action="store_true", help="Count and show samples only")
+
     p_selfeval = sub.add_parser(
         "selfeval",
         help="Usage-derived search scorecard (adopted/betrayed) + harvested regression items",
@@ -6551,6 +6588,8 @@ def main() -> None:
         cmd_miss(args)
     elif args.command == "qa-reflect":
         cmd_qa_reflect(args)
+    elif args.command == "qa-titles":
+        cmd_qa_titles(args)
     elif args.command == "qa-restore":
         cmd_qa_restore(args)
     elif args.command == "memory-card":

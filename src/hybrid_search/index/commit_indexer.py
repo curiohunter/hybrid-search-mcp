@@ -36,9 +36,15 @@ COMMIT_NODE_TYPE = "commit"
 COMMIT_REL_PATH = ".git-history/commits"
 _COMMIT_ID_PREFIX = "commit:"
 
-# Bound the corpus: enough history for "how did this evolve", cheap enough
-# to embed once. Delta runs only embed commits not yet indexed.
-_MAX_COMMITS = 500
+# Whole history, delta by hash. This used to be 500 — "enough for how did
+# this evolve" — and on a busy repo that was three days: a recall benchmark
+# (2026-12-16) found 0 of 9 commit-sourced answers because every one of
+# them had been pruned out of the window. Embedding is one-time per commit,
+# so the bound is now only a runaway guard for giant repositories.
+_MAX_COMMITS = 100_000
+# Embed and write in slices so a failure deep into a first backfill keeps
+# what was already done; the next run's hash delta resumes from there.
+_WRITE_BATCH = 500
 _MAX_FILES_PER_COMMIT = 20
 _MAX_BODY_CHARS = 2000
 
@@ -89,7 +95,7 @@ def collect_commits(repo_root: Path, max_commits: int = _MAX_COMMITS) -> list[Co
     try:
         proc = subprocess.run(
             ["git", "log", f"-{max_commits}", f"--format={_LOG_FORMAT}", "--name-only"],
-            cwd=str(repo_root), capture_output=True, text=True, timeout=30,
+            cwd=str(repo_root), capture_output=True, text=True, timeout=120,
         )
     except (OSError, subprocess.TimeoutExpired):
         return []
@@ -164,11 +170,6 @@ class CommitIndexer:
             if not to_add and not to_delete:
                 return result
 
-            embeddings = (
-                self._embedder.embed_texts([e.text for _, e in to_add])
-                if to_add else None
-            )
-
             with db.transaction() as conn:
                 db.upsert_file(conn, FileRecord(
                     id=file_id, project_id=pid, relative_path=COMMIT_REL_PATH,
@@ -177,34 +178,17 @@ class CommitIndexer:
                 ))
                 if to_delete:
                     db.delete_chunks_by_ids(conn, to_delete)
-                if to_add:
-                    db.insert_chunks(conn, [
-                        ChunkRecord(
-                            id=cid, file_id=file_id, project_id=pid,
-                            name=e.subject[:120],
-                            qualified_name=f"commit:{e.sha[:10]}",
-                            node_type=COMMIT_NODE_TYPE,
-                            content=e.content, embedding_input=e.text,
-                        )
-                        for cid, e in to_add
-                    ])
-
             if to_delete:
                 bm25.delete_batch(to_delete)
                 vector.remove_batch(to_delete)
-            if to_add:
-                for cid, e in to_add:
-                    bm25.add(
-                        chunk_id=cid, name=e.subject[:120],
-                        qualified_name=f"commit:{e.sha[:10]}",
-                        content=e.text, docstring=None,
-                    )
-                vector.add_batch([cid for cid, _ in to_add], embeddings)
-            bm25.commit()
-            vector.save()
-
-            result.commits_indexed = len(to_add)
+                bm25.commit()
+                vector.save()
             result.commits_removed = len(to_delete)
+
+            for start in range(0, len(to_add), _WRITE_BATCH):
+                batch = to_add[start:start + _WRITE_BATCH]
+                self._write_batch(db, bm25, vector, pid, file_id, batch)
+                result.commits_indexed += len(batch)
         finally:
             db.close()
 
@@ -213,3 +197,35 @@ class CommitIndexer:
             name, result.commits_indexed, result.commits_removed,
         )
         return result
+
+    def _write_batch(
+        self,
+        db: StoreDB,
+        bm25: BM25Engine,
+        vector: VectorEngine,
+        pid: str,
+        file_id: str,
+        batch: list[tuple[str, CommitEntry]],
+    ) -> None:
+        """Embed one slice and commit it to all three stores."""
+        embeddings = self._embedder.embed_texts([e.text for _, e in batch])
+        with db.transaction() as conn:
+            db.insert_chunks(conn, [
+                ChunkRecord(
+                    id=cid, file_id=file_id, project_id=pid,
+                    name=e.subject[:120],
+                    qualified_name=f"commit:{e.sha[:10]}",
+                    node_type=COMMIT_NODE_TYPE,
+                    content=e.content, embedding_input=e.text,
+                )
+                for cid, e in batch
+            ])
+        for cid, e in batch:
+            bm25.add(
+                chunk_id=cid, name=e.subject[:120],
+                qualified_name=f"commit:{e.sha[:10]}",
+                content=e.text, docstring=None,
+            )
+        vector.add_batch([cid for cid, _ in batch], embeddings)
+        bm25.commit()
+        vector.save()

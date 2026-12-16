@@ -448,7 +448,36 @@ def _has_memory_intent(query: str) -> bool:
         return True
     if _has_past_recall_ending(q):
         return True
+    if _has_past_question_eo(q) or _RETROSPECTIVE_RE.search(q):
+        return True
     return bool(_MEMORY_INTENT_EN_RE.search(q))
+
+
+# Retrospective 던 bound to a noun of the past event: "달랐던 거야",
+# "했던 이유". 던 marks something the speaker saw happen and is now
+# recalling, which is the shape of a recall question; the noun keeps the
+# verb 던지다 ("던져") out.
+_RETROSPECTIVE_RE = re.compile(r"[가-힣]던\s*(?:거|게|것|건|이유|일|때)")
+
+
+def _has_past_question_eo(query: str) -> bool:
+    """A question closing on past + 어: "정했어?", "만들었어?", "문제였어?".
+
+    The 지 form ("정했지") was already recall; the plain 어 form is the
+    same question asked without presupposing the answer, and on the
+    2026-12-16 memory set every one of these ran as a topical search —
+    no conversation lane, one memory slot, commits never searched — and
+    none was answered. The question mark is required: a statement in the
+    same form ("다 끝났어.") is a report, not a question.
+    """
+    q = (query or "").rstrip()
+    if not q.endswith(("?", "？")):
+        return False
+    core = q.rstrip(" \t\n?？!.…~")
+    if not core.endswith("어") or len(core) < 2:
+        return False
+    stem = core[-2]
+    return stem not in _NOT_PAST_SSANG and _is_ssang_final(stem)
 
 
 def _parse_mtime_days_ago(mtime: str | None, now: datetime | None = None) -> float | None:

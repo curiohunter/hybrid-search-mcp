@@ -158,3 +158,66 @@ class TestCommitIndexer:
         indexer = CommitIndexer(config, ProjectRegistry(config.global_dir), _FakeEmbedder())
         result = indexer.index_commits(str(plain))
         assert result.commits_indexed == 0
+
+
+class _FailAfterEmbedder(_FakeEmbedder):
+    """Embeds the first ``ok_calls`` batches, then raises."""
+
+    def __init__(self, ok_calls: int) -> None:
+        super().__init__()
+        self._ok_calls = ok_calls
+
+    def embed_texts(self, texts: list[str]) -> np.ndarray:
+        if self._ok_calls <= 0:
+            raise ConnectionError("embedding backend down")
+        self._ok_calls -= 1
+        return super().embed_texts(texts)
+
+
+def _commit_n(repo: Path, n: int, tag: str = "a") -> None:
+    for i in range(n):
+        (repo / f"{tag}{i}.py").write_text(f"x = {i}\n")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", f"chore: {tag} step {i}")
+
+
+class TestWholeHistory:
+    def test_old_commits_are_not_pruned_by_a_window(self, tmp_path: Path) -> None:
+        # Regression (2026-12-16): a 500-commit window kept three days of a
+        # busy repo and pruned every older decision out of the index.
+        import hybrid_search.index.commit_indexer as ci
+
+        indexer, config, repo = _setup(tmp_path)
+        _commit_n(repo, 5)
+        first = indexer.index_commits(str(repo))
+        assert first.commits_indexed == 7
+
+        _commit_n(repo, 3, tag="b")
+        again = indexer.index_commits(str(repo))
+        assert again.commits_indexed == 3
+        assert again.commits_removed == 0
+        assert ci._MAX_COMMITS >= 100_000
+
+    def test_failure_keeps_batches_already_written(self, tmp_path: Path, monkeypatch) -> None:
+        import hybrid_search.index.commit_indexer as ci
+
+        monkeypatch.setattr(ci, "_WRITE_BATCH", 2)
+        repo = _make_repo(tmp_path)
+        _commit_n(repo, 3)  # 5 commits → batches of 2, 2, 1
+        config = Config(data_dir=tmp_path / "data", embedding=EmbeddingConfig(batch_size=8))
+        registry = ProjectRegistry(config.global_dir)
+
+        failing = CommitIndexer(config, registry, _FailAfterEmbedder(ok_calls=1))
+        try:
+            failing.index_commits(str(repo))
+            raise AssertionError("expected the backend failure to propagate")
+        except ConnectionError:
+            pass
+
+        resumed = CommitIndexer(config, registry, _FakeEmbedder())
+        result = resumed.index_commits(str(repo))
+        assert result.commits_indexed == 3  # the first batch of 2 survived
+
+        pid = project_hash(str(repo.resolve()))
+        paths = IndexPaths(get_project_dir(config.projects_dir, pid))
+        assert VectorEngine(paths.vectors_dir, 8).count == 5
