@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -38,6 +39,11 @@ Source = Literal["claude", "codex"]
 
 USER_PROMPT_MAX = 1_500
 ASSISTANT_EXCERPT_MAX = 1_800
+# A turn's assistant side is narration first ("먼저 …를 확인합니다") and the
+# answer last, so a head-only clip dropped the conclusion: 11.6% of a real
+# corpus's turns (2026-12-16). Keep a short head for what the turn set out to
+# do and give the rest of the budget to the end, where the decision is.
+ASSISTANT_EXCERPT_HEAD = 400
 MAX_TOOLS_PER_CHUNK = 40
 
 
@@ -180,27 +186,45 @@ def _codex_session_cwd(path: Path) -> str | None:
 # ── Shared parsing helpers ────────────────────────────────────────────
 
 
-def _load_jsonl(path: Path) -> list[dict]:
-    """Decode a JSONL file, skipping unparseable lines. Never raises."""
+def _iter_jsonl(path: Path) -> Iterator[dict]:
+    """Decode a JSONL file one line at a time, skipping bad lines. Never raises.
+
+    Streams: a single Claude transcript can pass 400 MB, and decoding the
+    whole file into a list costs several times that in Python objects.
+    """
     try:
-        raw = path.read_text(encoding="utf-8", errors="replace")
+        with path.open("rb") as fh:
+            for raw in fh:
+                line = raw.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except (ValueError, TypeError):
+                    continue
+                if isinstance(record, dict):
+                    yield record
     except OSError:
-        return []
-    out: list[dict] = []
-    for line in raw.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            out.append(json.loads(line))
-        except (ValueError, TypeError):
-            continue
-    return out
+        return
+
+
+def _load_jsonl(path: Path) -> list[dict]:
+    """Decode a whole (small) JSONL file. Codex rollouts only."""
+    return list(_iter_jsonl(path))
 
 
 def _clip(text: str, limit: int) -> str:
     text = text.strip()
     return text if len(text) <= limit else text[:limit].rstrip() + " …"
+
+
+def _clip_keep_end(text: str, limit: int, head: int) -> str:
+    """Keep ``head`` chars from the start and the last ``limit - head`` chars."""
+    text = text.strip()
+    if len(text) <= limit:
+        return text
+    tail = limit - head
+    return text[:head].rstrip() + " … " + text[-tail:].lstrip()
 
 
 def _dedup_files(events: list[ToolEvent]) -> tuple[str, ...]:
@@ -278,60 +302,67 @@ def _claude_tool_event(block: dict) -> ToolEvent:
 
 
 def parse_claude_transcript(path: Path) -> list[ConvChunk]:
-    """Group a Claude transcript into per-user-turn decision episodes."""
-    records = _load_jsonl(path)
+    """Group a Claude transcript into per-user-turn decision episodes.
+
+    One pass over the file: a genuine user prompt opens a turn, assistant
+    records extend it, and the next genuine prompt (or EOF) closes it.
+    """
     session_id = path.stem
     project_path = ""
     chunks: list[ConvChunk] = []
-
-    idx = 0
     turn = 0
-    n = len(records)
-    while idx < n:
-        record = records[idx]
-        if not project_path and record.get("cwd"):
-            project_path = record["cwd"]
-        if record.get("type") != "user":
-            idx += 1
-            continue
-        prompt = _claude_user_text(record)
-        if prompt is None:
-            idx += 1
-            continue
-        timestamp = record.get("timestamp", "")
-        # Walk forward over assistant activity until the next genuine user turn.
-        texts: list[str] = []
-        tools: list[ToolEvent] = []
-        j = idx + 1
-        while j < n:
-            nxt = records[j]
-            if nxt.get("type") == "user" and _claude_user_text(nxt) is not None:
-                break
-            if nxt.get("type") == "assistant":
-                txt, evs = _claude_assistant_blocks(nxt)
-                if txt:
-                    texts.append(txt)
-                tools.extend(evs)
-            j += 1
-        assistant_text = "\n".join(texts)
+    open_turn: _OpenTurn | None = None
+
+    def close(t: _OpenTurn) -> None:
+        nonlocal turn
+        assistant_text = "\n".join(t.texts)
         # ``turn`` advances either way: the index is the turn's position in the
         # conversation, so a filtered turn must not renumber the ones after it.
-        if is_memorable_turn(prompt, assistant_text):
+        if is_memorable_turn(t.prompt, assistant_text):
             chunks.append(
                 _build_chunk(
                     source="claude",
-                    project_path=project_path,
+                    project_path=t.project_path,
                     session_id=session_id,
                     turn=turn,
-                    timestamp=timestamp,
-                    prompt=prompt,
+                    timestamp=t.timestamp,
+                    prompt=t.prompt,
                     assistant_text=assistant_text,
-                    tools=tools,
+                    tools=t.tools,
                 )
             )
         turn += 1
-        idx = j
+
+    for record in _iter_jsonl(path):
+        kind = record.get("type")
+        prompt = _claude_user_text(record) if kind == "user" else None
+        # cwd is read from records outside a turn and from prompts, never from
+        # the assistant activity inside one.
+        if not project_path and record.get("cwd") and (open_turn is None or prompt is not None):
+            project_path = record["cwd"]
+        if prompt is not None:
+            if open_turn is not None:
+                close(open_turn)
+            open_turn = _OpenTurn(prompt, record.get("timestamp", ""), project_path)
+        elif kind == "assistant" and open_turn is not None:
+            txt, evs = _claude_assistant_blocks(record)
+            if txt:
+                open_turn.texts.append(txt)
+            open_turn.tools.extend(evs)
+    if open_turn is not None:
+        close(open_turn)
     return chunks
+
+
+@dataclass
+class _OpenTurn:
+    """A user turn still collecting the assistant activity that follows it."""
+
+    prompt: str
+    timestamp: str
+    project_path: str
+    texts: list[str] = field(default_factory=list)
+    tools: list[ToolEvent] = field(default_factory=list)
 
 
 # ── Codex parsing (A2) ────────────────────────────────────────────────
@@ -496,7 +527,9 @@ def _build_chunk(
         turn_index=turn,
         timestamp=timestamp,
         user_prompt=_clip(prompt, USER_PROMPT_MAX),
-        assistant_excerpt=_clip(assistant_text, ASSISTANT_EXCERPT_MAX),
+        assistant_excerpt=_clip_keep_end(
+            assistant_text, ASSISTANT_EXCERPT_MAX, ASSISTANT_EXCERPT_HEAD
+        ),
         tools=capped_tools,
         files=_dedup_files(list(capped_tools)),
     )

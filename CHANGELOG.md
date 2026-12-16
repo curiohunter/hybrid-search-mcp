@@ -14,6 +14,14 @@ memory hit), so "is this helping?" can finally be measured.
 
 ### Upgrade impact — read before upgrading
 
+- **Long conversation turns now keep their conclusion.** A turn's assistant
+  side is narration first and the answer last, and the 1,800-char excerpt
+  kept only the head — so in 11.6% of one real corpus's turns the decision
+  itself was cut. The excerpt keeps the same size but is now the first 400
+  chars plus the last 1,400. Your next conversation index run re-chunks the
+  affected sessions and re-embeds only the turns that changed. Transcripts
+  are also read one line at a time now: one 119 MB transcript took 1.3 GB
+  to parse before and 44 MB after.
 - **Q&A memory is no longer pruned by age or count by default.** The old
   ceilings (90 days / 2,000 files) assumed ~20 records a day; a busy project
   writes over 1,000 a month, so the count ceiling kept only the last six or
