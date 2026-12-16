@@ -79,3 +79,6 @@ benchmarks/*_20[0-9][0-9]-*.json
 # CLAUDE.md / AGENTS.md are local symlinks into it. 2026-09-27.
 /CLAUDE.md
 /AGENTS.md
+
+# hybrid-search-mcp (auto-added — wiki is machine-local)
+.hybrid-search/.reindex.pending*
