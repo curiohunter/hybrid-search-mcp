@@ -430,6 +430,30 @@ class TestExcerptKeepsTheConclusion:
 
         assert clipped == "가" * 20 + " … " + "나" * 30 + "다" * 50
 
+    def test_project_path_comes_from_outside_a_turn_or_a_prompt(self, tmp_path):
+        """cwd on assistant activity inside a turn is never read."""
+        import json as _json
+
+        from hybrid_search.index.transcript_source import parse_claude_transcript
+
+        def rec(kind, text, cwd=None):
+            body = {"role": kind, "content": text} if kind == "user" else {
+                "content": [{"type": "text", "text": text}]}
+            out = {"type": kind, "message": body}
+            return _json.dumps({**out, "cwd": cwd} if cwd else out)
+
+        path = tmp_path / "s.jsonl"
+        path.write_text("\n".join([
+            rec("user", "첫 질문은 무엇이었나"),
+            rec("assistant", "첫 답변입니다.", cwd="/inside/turn"),
+            rec("user", "둘째 질문은 무엇이었나", cwd="/from/prompt"),
+            rec("assistant", "둘째 답변입니다.", cwd="/inside/again"),
+        ]) + "\n", encoding="utf-8")
+
+        chunks = parse_claude_transcript(path)
+
+        assert [c.project_path for c in chunks] == ["", "/from/prompt"]
+
     def test_line_separator_inside_a_string_does_not_drop_the_record(self, tmp_path):
         """JSON may carry a raw U+2028; only newline ends a JSONL record."""
         excerpt = self._turn(tmp_path, "앞 문장 뒤 문장으로 결론을 냅니다.")
