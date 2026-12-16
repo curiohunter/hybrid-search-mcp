@@ -109,7 +109,9 @@ def test_git_commits_parse_across_buffer_boundaries_in_utc(tmp_path):
     repo.mkdir()
     _git(repo, "init", "-q")
     big = "본문 " * 40_000  # > 64 KB, so one record spans several reads
-    _git(repo, "commit", "-q", "--allow-empty", "-m", "첫 커밋", "-m", big)
+    msg = tmp_path / "msg.txt"  # Linux caps one argv string at 128 KB: pass a file
+    msg.write_text("첫 커밋\n\n" + big, encoding="utf-8")
+    _git(repo, "commit", "-q", "--allow-empty", "-F", str(msg))
     _git(repo, "commit", "-q", "--allow-empty", "-m", "환불 버튼 숨김")
 
     commits = list(gb.git_commits(str(repo)))
