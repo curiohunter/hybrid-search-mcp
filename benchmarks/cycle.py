@@ -52,10 +52,14 @@ SNAP = Path("~/.hybrid-search/.cycle-snapshot").expanduser()
 # rises with the system instead of being re-argued every session.
 GATES = (
     # (path in the cycle record, human name, "higher is better")
-    ("set_a.answer_in_top3", "Set A top3", True),
-    ("set_a.answer_found", "Set A found", True),
-    ("set_b.answer_found", "Set B found", True),
-    ("set_b.answer_in_top3", "Set B top3", True),
+    # Sets A and B were retired on 2026-12-16: the records their answers
+    # quoted no longer exist (A: Q&A deleted by the old 2,000-file ceiling;
+    # B: 33 of 41 source transcripts were pre-September sessions Claude Code
+    # had already cleaned up). A gold set whose answers are gone measures
+    # deletion, not retrieval. The memory set replaced them — "why/decision"
+    # questions over what is still on disk.
+    ("memory.answer_found", "기억 found", True),
+    ("memory.answer_in_top3", "기억 top3", True),
     # The code axis (run_valuein_bench.py, "does an April gold file still
     # rank top-5") was folded on 2026-12-16. Its 25 answers were frozen
     # against the April corpus; by December newer, relevant documents
@@ -162,8 +166,7 @@ def measure(config: Path, out: Path, since: str | None, quick: bool,
     print("· supersession 재계산")
     _run([py, "benchmarks/recompute_supersession.py", "--config", str(config)])
 
-    for key, goldfile in (("set_a", "valuein_conv_gold.json"),
-                          ("set_b", "valuein_conv_gold_rawonly.json")):
+    for key, goldfile in (("memory", "memory-gold-2026-12/gold_v1.json"),):
         path = gold / goldfile
         if not path.is_file():
             continue
@@ -356,7 +359,7 @@ def report(now: dict, prev: dict | None) -> tuple[str, bool]:
             regressed = regressed or worse
         lines.append(f"| {name} | {_r(old) if old is not None else '—'} "
                      f"| {_r(cur)} | {mark} |")
-    for key in ("set_a", "set_b"):
+    for key in ("memory",):
         sp = _dig(now, f"{key}.spread")
         if sp:
             lines.append("")
