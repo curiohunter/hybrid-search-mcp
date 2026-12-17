@@ -402,6 +402,34 @@ def _worked_on(root: Path, event: dict, touched: list[str]) -> dict | None:
     return out or None
 
 
+def _previous_assistant_text(records: list[dict], prompt_idx: int) -> str:
+    """The last assistant text before the prompt at ``prompt_idx``.
+
+    When the prompt is an approval ("응 진행해") this is what was approved.
+    Stops at the previous genuine user prompt; empty when there is none in
+    the tail window.
+    """
+    for i in range(prompt_idx - 1, -1, -1):
+        rec = records[i]
+        if rec.get("type") == "user":
+            if _extract_user_text(rec) is not None:
+                return ""
+            continue
+        if rec.get("type") != "assistant":
+            continue
+        content = (rec.get("message") or {}).get("content")
+        if not isinstance(content, list):
+            continue
+        texts = [
+            (b.get("text") or "") for b in content
+            if isinstance(b, dict) and b.get("type") == "text"
+        ]
+        joined = "\n".join(t for t in texts if t.strip())
+        if joined.strip():
+            return joined
+    return ""
+
+
 def _find_last_turn(
     records: list[dict],
 ) -> tuple[str | None, list[str], int, str, int, list[str]]:
@@ -682,6 +710,7 @@ def _handle_stop(event: dict) -> dict | None:
             worked_on=_worked_on(root, event, touched),
             async_write=False,
             dedup=True,
+            proposal=_previous_assistant_text(records, turn_idx),
         )
     except Exception:
         # Never let save failures bubble up — Stop hook must exit 0 cleanly.

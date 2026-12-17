@@ -120,6 +120,10 @@ class QARecord:
     # earlier (`memory/supersession._artifacts`). Every key is optional —
     # absence means "unknown", never "different".
     worked_on: dict | None = None
+    # v7 (2026-12-16) — decision records only: what was decided, on what
+    # proposal (memory/decision_title.py). The question of a decision is
+    # an approval ("응 진행해") and matches nothing a later question asks.
+    title: str | None = None
 
 
 def is_enabled() -> bool:
@@ -241,6 +245,10 @@ def _format_record(record: QARecord) -> str:
     lines = [
         "---",
         f'query: "{_yaml_escape(record.query)}"',
+    ]
+    if record.title:
+        lines.append(f'title: "{_yaml_escape(_flat_title(record.title))}"')
+    lines += [
         f"query_type: {record.query_type}",
         f"effective_bm25_weight: {record.effective_bm25_weight}",
         f"query_time_ms: {record.query_time_ms}",
@@ -292,6 +300,13 @@ def _format_record(record: QARecord) -> str:
         "",
         f"# Q: {record.query}",
         "",
+    ]
+    if record.title:
+        # In the body too: the indexer hashes markdown WITHOUT frontmatter,
+        # so a title that lived only up there would never reach the index
+        # when added to an existing record.
+        lines += [f"{TITLE_BODY_PREFIX}{_flat_title(record.title)}", ""]
+    lines += [
         f"- **query_type**: {record.query_type}",
         f"- **bm25_weight**: {record.effective_bm25_weight}",
         f"- **time**: {record.query_time_ms} ms",
@@ -339,6 +354,14 @@ def _format_record(record: QARecord) -> str:
             lines.append(f"> {snippet}")
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
+
+
+TITLE_BODY_PREFIX = "**결정**: "
+
+
+def _flat_title(title: str) -> str:
+    """One line, always — the frontmatter reader is line-based."""
+    return " ".join(title.split())
 
 
 def _write_atomic(target: Path, content: str) -> None:
@@ -613,6 +636,7 @@ def record_turn(
     dedup: bool = True,
     client: str | None = None,
     worked_on: dict | None = None,
+    proposal: str | None = None,
 ) -> Path | None:
     """Persist a conversation turn that did NOT go through the MCP tool.
 
@@ -676,6 +700,7 @@ def record_turn(
             memory_type=mtype,
             verification=verification,
             worked_on=worked_on,
+            title=_decision_title(mtype, excerpt, proposal),
         )
     except Exception as exc:  # pragma: no cover
         logger.debug("qa_log record_turn prepare failed: %s", exc)
@@ -685,3 +710,15 @@ def record_turn(
         threading.Thread(target=_persist, args=(rec,), daemon=True).start()
         return None
     return _persist(rec)
+
+
+def _decision_title(mtype: str, excerpt: str | None, proposal: str | None) -> str | None:
+    """Title for decision records; None for every other kind."""
+    if mtype != "decision":
+        return None
+    from hybrid_search.memory import decision_title
+
+    title = decision_title.build_title(excerpt, proposal)
+    if title and is_sensitive_query(title):
+        return None
+    return title
