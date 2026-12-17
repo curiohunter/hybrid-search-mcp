@@ -97,9 +97,17 @@ def collect_commits(repo_root: Path, max_commits: int = _MAX_COMMITS) -> list[Co
             ["git", "log", f"-{max_commits}", f"--format={_LOG_FORMAT}", "--name-only"],
             cwd=str(repo_root), capture_output=True, text=True, timeout=120,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        # Loud, not silent: a commit history that quietly stops updating is
+        # the failure this module was rewritten to end (2026-12-16).
+        logger.warning("git log failed for %s: %s", repo_root, exc)
         return []
     if proc.returncode != 0:
+        if (repo_root / ".git").exists():
+            logger.warning(
+                "git log exited %d for %s: %s",
+                proc.returncode, repo_root, (proc.stderr or "").strip()[:200],
+            )
         return []
 
     raw_entries: list[dict] = []

@@ -176,3 +176,30 @@ class TestTitleReachesTheIndex:
                                   proposal=PROPOSAL, dedup=False)
         body = path.read_text(encoding="utf-8").split("\n---", 1)[1]
         assert qa_log.TITLE_BODY_PREFIX in body
+
+
+class TestBackfillEdges:
+    def test_record_without_time_gets_no_proposal(self, tmp_path: Path):
+        qa_path, claude_root = TestBackfill()._setup(tmp_path)
+        text = qa_path.read_text(encoding="utf-8")
+        qa_path.write_text("\n".join(
+            ln for ln in text.splitlines() if not ln.startswith("timestamp: ")
+        ) + "\n", encoding="utf-8")
+        stats = dt.backfill(tmp_path / "proj", claude_root=claude_root)
+        assert stats["titled"] == 1 and stats["with_proposal"] == 0
+        assert "갈까요" not in qa_path.read_text(encoding="utf-8")
+
+    def test_record_without_body_heading_is_skipped(self, tmp_path: Path):
+        qa_path, claude_root = TestBackfill()._setup(tmp_path)
+        text = qa_path.read_text(encoding="utf-8").replace("\n# Q: ", "\n# X: ")
+        qa_path.write_text(text, encoding="utf-8")
+        assert dt.backfill(tmp_path / "proj", claude_root=claude_root)["pending"] == 0
+
+    def test_unwritable_record_is_counted_not_fatal(self, tmp_path: Path, monkeypatch):
+        qa_path, claude_root = TestBackfill()._setup(tmp_path)
+
+        def boom(path, title):
+            raise OSError("read-only")
+        monkeypatch.setattr(dt, "_insert_title", boom)
+        stats = dt.backfill(tmp_path / "proj", claude_root=claude_root)
+        assert stats["failed"] == 1 and stats["titled"] == 0

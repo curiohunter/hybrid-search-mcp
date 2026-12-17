@@ -169,8 +169,8 @@ def _pending_records(qa_dir: Path) -> list[tuple[Path, str, str, str, str]]:
         if "\nmemory_type: decision" not in head or TITLE_BODY_PREFIX in text[end:]:
             continue
         q, sid, ts = _FM_QUERY_RE.search(head), _FM_SESSION_RE.search(head), _FM_TS_RE.search(head)
-        if not q:
-            continue
+        if not q or "\n# Q: " not in text[end:]:
+            continue  # no body heading to hang the indexed title line on
         ans = _ANSWER_RE.search(text)
         out.append((
             path, _unescape(q.group(1)), sid.group(1) if sid else "",
@@ -192,10 +192,13 @@ def _proposals_for(transcript: Path, recs: list) -> dict[Path, str]:
             continue
         p_dt = _parse_ts(ts)
         for path, rec_dt in targets:
-            if rec_dt and p_dt:
-                gap = (rec_dt - p_dt).total_seconds()
-                if gap < -120 or gap > _MATCH_WINDOW_SECONDS:
-                    continue
+            # No time on either side → no way to tell which "응 진행해" this
+            # was. Attach nothing rather than a guess.
+            if rec_dt is None or p_dt is None:
+                continue
+            gap = (rec_dt - p_dt).total_seconds()
+            if gap < -120 or gap > _MATCH_WINDOW_SECONDS:
+                continue
             found[path] = proposal
     return found
 
@@ -237,7 +240,7 @@ def backfill(project_root: Path, *, dry_run: bool = False,
         by_session.setdefault(rec[2], []).append(rec)
 
     stats = {"pending": len(pending), "titled": 0, "with_proposal": 0,
-             "no_transcript": 0, "samples": []}
+             "no_transcript": 0, "failed": 0, "samples": []}
     for sid, recs in by_session.items():
         transcript = find_transcript(sid, claude_root) if sid else None
         if transcript is None:
@@ -255,5 +258,10 @@ def backfill(project_root: Path, *, dry_run: bool = False,
             if len(stats["samples"]) < 5:
                 stats["samples"].append((query, title))
             if not dry_run:
-                _insert_title(path, title)
+                try:
+                    _insert_title(path, title)
+                except (OSError, UnicodeError):
+                    stats["failed"] += 1
+                    stats["titled"] -= 1
+                    stats["with_proposal"] -= bool(proposal)
     return stats

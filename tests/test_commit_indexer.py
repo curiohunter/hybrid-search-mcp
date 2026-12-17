@@ -182,21 +182,22 @@ def _commit_n(repo: Path, n: int, tag: str = "a") -> None:
 
 
 class TestWholeHistory:
-    def test_old_commits_are_not_pruned_by_a_window(self, tmp_path: Path) -> None:
+    def test_history_past_the_old_500_window_is_kept(self, tmp_path: Path) -> None:
         # Regression (2026-12-16): a 500-commit window kept three days of a
         # busy repo and pruned every older decision out of the index.
-        import hybrid_search.index.commit_indexer as ci
-
         indexer, config, repo = _setup(tmp_path)
-        _commit_n(repo, 5)
+        subprocess.run(
+            "for i in $(seq 1 520); do git -c user.email=t@example.com -c user.name=T "
+            "commit -q --allow-empty -m \"chore: empty $i\"; done",
+            shell=True, cwd=repo, check=True,
+        )
         first = indexer.index_commits(str(repo))
-        assert first.commits_indexed == 7
+        assert first.commits_indexed == 522  # 2 from _make_repo + 520
 
         _commit_n(repo, 3, tag="b")
         again = indexer.index_commits(str(repo))
         assert again.commits_indexed == 3
         assert again.commits_removed == 0
-        assert ci._MAX_COMMITS >= 100_000
 
     def test_failure_keeps_batches_already_written(self, tmp_path: Path, monkeypatch) -> None:
         import hybrid_search.index.commit_indexer as ci

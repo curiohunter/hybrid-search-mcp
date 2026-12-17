@@ -3807,7 +3807,9 @@ def cmd_qa_titles(args: argparse.Namespace) -> None:
     print(
         f"{verb} {stats['titled']}/{stats['pending']} decision record(s) "
         f"({stats['with_proposal']} with the proposal, "
-        f"{stats['no_transcript']} without a transcript)"
+        f"{stats['no_transcript']} without a transcript"
+        + (f", {stats['failed']} unwritable" if stats.get("failed") else "")
+        + ")"
     )
     for query, title in stats["samples"]:
         print(f"  {query[:30]!r} → {title[:100]}")
