@@ -352,6 +352,7 @@ hybrid-search-mcp qa-list --all              # across every registered project
 hybrid-search-mcp qa-show <id-or-hash>       # full entry (accepts hash prefix ≥4)
 hybrid-search-mcp qa-grep "authority"        # frontmatter + body match
 hybrid-search-mcp qa-stats --cwd .           # total / by type / by month
+hybrid-search-mcp qa-titles --cwd . --dry-run # title old decision records ("응 진행해" → what was decided, on what proposal)
 hybrid-search-mcp qa-prune --older-than 90d  # rotation
 hybrid-search-mcp qa-prune --before 2026-01-01 --dry-run
 hybrid-search-mcp miss "why we dropped X"    # search missed something you discussed? log it (kept outside the repo)
@@ -899,6 +900,7 @@ injections were used, against 44% of the agent's own `hybrid_search` calls
 | `qa-show <id>` | Full qa log by id / stem / hash prefix (≥4 chars) |
 | `qa-grep <term>` | Substring search over frontmatter + body |
 | `qa-stats` | Totals by query_type and month |
+| `qa-titles [--dry-run]` | Give older decision records ("ok, go ahead") a one-line title: what was done ← the proposal it approved. New records get it at save time. Run `reindex` after |
 | `qa-prune --older-than 30d` | Delete logs older than a duration or `--before <ISO>` |
 | `miss "<what you looked for>"` | Log a missed recall to `~/.hybrid-search/benchmarks/misses-<project>.jsonl` with the searches just before it; these become regression questions |
 | `remove-project <name>` | Unregister a project |
