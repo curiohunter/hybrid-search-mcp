@@ -145,3 +145,34 @@ class TestBackfill:
 
     def test_rejects_path_like_session_ids(self, tmp_path: Path):
         assert dt.find_transcript("../etc", tmp_path) is None
+
+
+class TestTitleReachesTheIndex:
+    def test_backfill_changes_the_index_hash(self, tmp_path: Path):
+        # Regression (2026-12-16): the first backfill wrote the title only
+        # into the frontmatter, which the indexer strips before hashing —
+        # 72 titled records, 0 re-embedded.
+        from hybrid_search.index.scanner import compute_file_hash
+
+        qa_path, claude_root = TestBackfill()._setup(tmp_path)
+        before = compute_file_hash(qa_path)
+        dt.backfill(tmp_path / "proj", claude_root=claude_root)
+        assert compute_file_hash(qa_path) != before
+        body = qa_path.read_text(encoding="utf-8").split("\n---", 1)[1]
+        assert qa_log.TITLE_BODY_PREFIX + "2안을 넣었습니다." in body
+
+    def test_frontmatter_only_record_is_completed_once(self, tmp_path: Path):
+        qa_path, claude_root = TestBackfill()._setup(tmp_path)
+        text = qa_path.read_text(encoding="utf-8")
+        qa_path.write_text(text.replace('query: "응 진행해"', 'query: "응 진행해"\ntitle: "옛 제목"'), encoding="utf-8")
+        assert dt.backfill(tmp_path / "proj", claude_root=claude_root)["titled"] == 1
+        out = qa_path.read_text(encoding="utf-8")
+        assert out.count("\ntitle: ") == 1 and out.count(qa_log.TITLE_BODY_PREFIX) == 1
+        assert dt.backfill(tmp_path / "proj", claude_root=claude_root)["pending"] == 0
+
+    def test_new_record_has_body_title(self, tmp_path: Path):
+        (tmp_path / ".git").mkdir()
+        path = qa_log.record_turn(query="응 진행해", cwd=str(tmp_path), answer_excerpt=ANSWER,
+                                  proposal=PROPOSAL, dedup=False)
+        body = path.read_text(encoding="utf-8").split("\n---", 1)[1]
+        assert qa_log.TITLE_BODY_PREFIX in body

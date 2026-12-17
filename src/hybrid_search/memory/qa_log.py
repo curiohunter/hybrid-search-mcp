@@ -300,6 +300,13 @@ def _format_record(record: QARecord) -> str:
         "",
         f"# Q: {record.query}",
         "",
+    ]
+    if record.title:
+        # In the body too: the indexer hashes markdown WITHOUT frontmatter,
+        # so a title that lived only up there would never reach the index
+        # when added to an existing record.
+        lines += [f"{TITLE_BODY_PREFIX}{_flat_title(record.title)}", ""]
+    lines += [
         f"- **query_type**: {record.query_type}",
         f"- **bm25_weight**: {record.effective_bm25_weight}",
         f"- **time**: {record.query_time_ms} ms",
@@ -347,6 +354,9 @@ def _format_record(record: QARecord) -> str:
             lines.append(f"> {snippet}")
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
+
+
+TITLE_BODY_PREFIX = "**결정**: "
 
 
 def _flat_title(title: str) -> str:

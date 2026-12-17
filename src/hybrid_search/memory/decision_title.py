@@ -21,7 +21,7 @@ import re
 from pathlib import Path
 from typing import Iterator
 
-from hybrid_search.memory.qa_log import is_sensitive_query
+from hybrid_search.memory.qa_log import TITLE_BODY_PREFIX, is_sensitive_query
 
 ANSWER_HEAD_MAX = 120
 PROPOSAL_MAX = 240
@@ -166,7 +166,7 @@ def _pending_records(qa_dir: Path) -> list[tuple[Path, str, str, str, str]]:
         if not text.startswith("---\n") or end < 0:
             continue
         head = text[:end]
-        if "\nmemory_type: decision" not in head or "\ntitle: " in head:
+        if "\nmemory_type: decision" not in head or TITLE_BODY_PREFIX in text[end:]:
             continue
         q, sid, ts = _FM_QUERY_RE.search(head), _FM_SESSION_RE.search(head), _FM_TS_RE.search(head)
         if not q:
@@ -201,12 +201,25 @@ def _proposals_for(transcript: Path, recs: list) -> dict[Path, str]:
 
 
 def _insert_title(path: Path, title: str) -> None:
+    """Title in the frontmatter (once) and as a body line under ``# Q:``.
+
+    The body line is the one that reaches the index: markdown is hashed
+    without its frontmatter, so a frontmatter-only edit is never re-embedded.
+    """
+    flat = " ".join(title.split())
     text = path.read_text(encoding="utf-8")
-    line = 'title: "' + " ".join(title.split()).replace("\\", "\\\\").replace('"', '\\"') + '"'
-    m = _FM_QUERY_RE.search(text)
-    new = text[:m.end()] + "\n" + line + text[m.end():]
+    end = text.find("\n---", 4)
+    if "\ntitle: " not in text[:end]:
+        line = 'title: "' + flat.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        m = _FM_QUERY_RE.search(text)
+        text = text[:m.end()] + "\n" + line + text[m.end():]
+    q_at = text.find("\n# Q: ")
+    if q_at >= 0:
+        eol = text.find("\n", q_at + 1)
+        eol = len(text) if eol < 0 else eol
+        text = text[:eol] + "\n\n" + TITLE_BODY_PREFIX + flat + text[eol:]
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(new, encoding="utf-8")
+    tmp.write_text(text, encoding="utf-8")
     tmp.replace(path)
 
 
